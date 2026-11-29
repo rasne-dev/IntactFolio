@@ -84,6 +84,7 @@ private val IntactDarkColors = darkColorScheme(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: PdfViewModel by viewModels()
+    private val showOnboardingState = mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppPreferences.wrapContext(newBase))
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val isIncomingFile = isIncomingFileIntent(intent)
+        showOnboardingState.value = !AppPreferences.isOnboardingCompleted(this) && !isIncomingFile
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -101,9 +103,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var themeMode by remember { mutableStateOf(AppPreferences.getThemeMode(this)) }
             var language by remember { mutableStateOf(AppPreferences.getLanguage(this)) }
-            var showOnboarding by remember {
-                mutableStateOf(!AppPreferences.isOnboardingCompleted(this) && !isIncomingFile)
-            }
+            val showOnboarding by showOnboardingState
 
             val useDarkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -140,11 +140,11 @@ class MainActivity : ComponentActivity() {
                     },
                     showOnboarding = showOnboarding,
                     onCompleteOnboarding = {
-                        showOnboarding = false
+                        showOnboardingState.value = false
                         AppPreferences.setOnboardingCompleted(this, true)
                     },
                     onShowOnboarding = {
-                        showOnboarding = true
+                        showOnboardingState.value = true
                     }
                 )
             }
@@ -153,6 +153,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        if (isIncomingFileIntent(intent)) {
+            showOnboardingState.value = false
+        }
         handleIncomingIntent(intent)
     }
 
@@ -163,7 +167,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_VIEW -> {
-                intent.data?.let { uri -> viewModel.openFromUri(uri) }
+                intent.data?.let { uri -> viewModel.handleExternalFileUri(uri) }
             }
             Intent.ACTION_SEND -> {
                 androidx.core.content.IntentCompat.getParcelableExtra(
@@ -171,7 +175,7 @@ class MainActivity : ComponentActivity() {
                     Intent.EXTRA_STREAM,
                     android.net.Uri::class.java
                 )?.let { uri ->
-                    viewModel.openFromUri(uri)
+                    viewModel.handleExternalFileUri(uri)
                 }
             }
         }

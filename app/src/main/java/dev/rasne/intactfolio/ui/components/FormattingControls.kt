@@ -24,6 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -105,21 +109,31 @@ fun CompactTextFormatRow(
             }
         }
 
+        val swatchDescriptions = listOf(
+            0x000000 to stringResource(R.string.color_black),
+            0x1565C0 to stringResource(R.string.color_blue),
+            0xC62828 to stringResource(R.string.color_red),
+            0x2E7D32 to stringResource(R.string.color_green),
+            0x546E7A to stringResource(R.string.color_gray)
+        )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = stringResource(R.string.label_text_color),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
-            DOCUMENT_COLOR_SWATCHES.forEach { rgb ->
+            swatchDescriptions.forEach { (rgb, colorLabel) ->
                 val isSelected = (selectedColorRgb and 0xFFFFFF) == (rgb and 0xFFFFFF)
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF000000L or (rgb.toLong() and 0xFFFFFFL)))
                         .border(
@@ -131,7 +145,11 @@ fun CompactTextFormatRow(
                             },
                             shape = CircleShape
                         )
-                        .clickable { onColorChange(rgb) },
+                        .semantics {
+                            contentDescription = colorLabel
+                            selected = isSelected
+                        }
+                        .clickable(role = Role.RadioButton) { onColorChange(rgb) },
                     contentAlignment = Alignment.Center
                 ) {
                     if (isSelected) {
@@ -139,7 +157,7 @@ fun CompactTextFormatRow(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

@@ -11,12 +11,12 @@ enum class DocumentType(
         mimeType = "application/pdf"
     ),
     DOCX(
-        displayName = "Word",
+        displayName = "DOCX",
         extension = "docx",
         mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ),
     XLSX(
-        displayName = "Excel",
+        displayName = "XLSX",
         extension = "xlsx",
         mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     );

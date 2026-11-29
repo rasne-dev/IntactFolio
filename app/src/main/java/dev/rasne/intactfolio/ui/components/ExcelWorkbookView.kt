@@ -75,6 +75,7 @@ private data class SelectedCellCoord(
 
 @Composable
 fun ExcelWorkbookView(
+    documentSessionId: Long,
     workbook: ExcelWorkbookData,
     activeSheetIndex: Int,
     viewerMode: ViewerMode,
@@ -93,10 +94,11 @@ fun ExcelWorkbookView(
     val safeSheetIndex = activeSheetIndex.coerceIn(0, (sheets.size - 1).coerceAtLeast(0))
     val activeSheet = sheets.getOrNull(safeSheetIndex) ?: return
 
-    var selectedCoord by remember(safeSheetIndex) { mutableStateOf<SelectedCellCoord?>(null) }
-    var editingCoord by remember(safeSheetIndex) { mutableStateOf<SelectedCellCoord?>(null) }
-    var columnMenuCol by remember(safeSheetIndex) { mutableStateOf<Int?>(null) }
-    var rowMenuRow by remember(safeSheetIndex) { mutableStateOf<Int?>(null) }
+    var selectedCoord by remember(documentSessionId, safeSheetIndex) { mutableStateOf<SelectedCellCoord?>(null) }
+    var editingCoord by remember(documentSessionId, safeSheetIndex) { mutableStateOf<SelectedCellCoord?>(null) }
+    var editingInitialDraft by remember(documentSessionId, safeSheetIndex) { mutableStateOf<String?>(null) }
+    var columnMenuCol by remember(documentSessionId, safeSheetIndex) { mutableStateOf<Int?>(null) }
+    var rowMenuRow by remember(documentSessionId, safeSheetIndex) { mutableStateOf<Int?>(null) }
 
     val hScroll = rememberScrollState()
     val rowListState = rememberLazyListState()
@@ -105,12 +107,31 @@ fun ExcelWorkbookView(
     val cellHeight = 40.dp
     val cellWidthPx = with(LocalDensity.current) { cellWidth.roundToPx() }
 
+    LaunchedEffect(documentSessionId) {
+        rowListState.scrollToItem(0)
+        hScroll.scrollTo(0)
+    }
+
     LaunchedEffect(highlightedCell, safeSheetIndex) {
         val target = highlightedCell ?: return@LaunchedEffect
         val targetRowIndex = (target.first - 1).coerceIn(0, (activeSheet.maxRow - 1).coerceAtLeast(0))
         rowListState.animateScrollToItem(targetRowIndex)
         val targetScrollX = (target.second * cellWidthPx).coerceAtLeast(0)
         hScroll.animateScrollTo(targetScrollX)
+    }
+
+    // Seçili hücre ve satır içi fx formül çubuğu durumu
+    val selectedCell: ExcelCell? = selectedCoord?.let { activeSheet.cells[it.row to it.col] }
+    val cellSourceText = selectedCell?.formula?.let { "=$it" } ?: selectedCell?.value ?: ""
+    var formulaBarInput by remember(documentSessionId, selectedCoord, safeSheetIndex, cellSourceText) {
+        mutableStateOf(cellSourceText)
+    }
+
+    val commitPendingFormulaBarIfDirty = {
+        val coord = selectedCoord
+        if (viewerMode == ViewerMode.EDIT && !isEditing && coord != null && formulaBarInput != cellSourceText) {
+            onUpdateCell(safeSheetIndex, coord.row, coord.col, formulaBarInput)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -130,14 +151,22 @@ fun ExcelWorkbookView(
                     sheets.forEachIndexed { idx, sheet ->
                         Tab(
                             selected = idx == safeSheetIndex,
-                            onClick = { onSelectSheet(idx) },
+                            onClick = {
+                                if (idx != safeSheetIndex) {
+                                    commitPendingFormulaBarIfDirty()
+                                    onSelectSheet(idx)
+                                }
+                            },
                             text = { Text(sheet.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
                 if (viewerMode == ViewerMode.EDIT && !isEditing) {
                     IconButton(
-                        onClick = onAddSheet,
+                        onClick = {
+                            commitPendingFormulaBarIfDirty()
+                            onAddSheet()
+                        },
                         modifier = Modifier.padding(end = 4.dp)
                     ) {
                         Icon(
@@ -148,13 +177,6 @@ fun ExcelWorkbookView(
                     }
                 }
             }
-        }
-
-        // Google Sheets tarzı seçili hücre & satır içi fx formül çubuğu
-        val selectedCell: ExcelCell? = selectedCoord?.let { activeSheet.cells[it.row to it.col] }
-        val cellSourceText = selectedCell?.formula?.let { "=$it" } ?: selectedCell?.value ?: ""
-        var formulaBarInput by remember(selectedCoord, safeSheetIndex, cellSourceText) {
-            mutableStateOf(cellSourceText)
         }
 
         Surface(
@@ -244,37 +266,40 @@ fun ExcelWorkbookView(
                                     onUpdateCell(safeSheetIndex, coord.row, coord.col, formulaBarInput)
                                 }
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = stringResource(R.string.action_apply),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
                             onClick = { formulaBarInput = cellSourceText },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.action_cancel),
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
 
                     IconButton(
-                        onClick = { editingCoord = selectedCoord },
-                        modifier = Modifier.size(28.dp)
+                        onClick = {
+                            editingInitialDraft = formulaBarInput
+                            editingCoord = selectedCoord
+                        },
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = stringResource(R.string.cd_edit_selected_cell),
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {
@@ -486,8 +511,11 @@ fun ExcelWorkbookView(
                                     .clickable {
                                         val coord = SelectedCellCoord(rowNum, col)
                                         val alreadySelected = selectedCoord == coord
-                                        selectedCoord = coord
-                                        if (viewerMode == ViewerMode.EDIT && !isEditing && alreadySelected) {
+                                        if (!alreadySelected) {
+                                            commitPendingFormulaBarIfDirty()
+                                            selectedCoord = coord
+                                        } else if (viewerMode == ViewerMode.EDIT && !isEditing) {
+                                            editingInitialDraft = formulaBarInput
                                             editingCoord = coord
                                         }
                                     }
@@ -512,8 +540,8 @@ fun ExcelWorkbookView(
 
     editingCoord?.let { coord ->
         val existing = activeSheet.cells[coord.row to coord.col]
-        val initialText = existing?.formula?.let { "=$it" } ?: existing?.value ?: ""
-        var input by remember(coord, safeSheetIndex) { mutableStateOf(initialText) }
+        val initialText = editingInitialDraft ?: existing?.formula?.let { "=$it" } ?: existing?.value ?: ""
+        var input by remember(coord, safeSheetIndex, editingInitialDraft) { mutableStateOf(initialText) }
         val focusRequester = remember(coord, safeSheetIndex) { FocusRequester() }
         val ref = XlsxEngine.makeCellRef(coord.row, coord.col)
 
@@ -521,8 +549,13 @@ fun ExcelWorkbookView(
             try { focusRequester.requestFocus() } catch (_: Exception) {}
         }
 
+        val closeDialog = {
+            editingCoord = null
+            editingInitialDraft = null
+        }
+
         AlertDialog(
-            onDismissRequest = { editingCoord = null },
+            onDismissRequest = closeDialog,
             title = { Text(stringResource(R.string.dialog_edit_cell_title, ref)) },
             text = {
                 Column(
@@ -602,7 +635,7 @@ fun ExcelWorkbookView(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        editingCoord = null
+                        closeDialog()
                         onUpdateCell(safeSheetIndex, coord.row, coord.col, input)
                     }
                 ) {
@@ -614,7 +647,7 @@ fun ExcelWorkbookView(
                     if (existing != null) {
                         TextButton(
                             onClick = {
-                                editingCoord = null
+                                closeDialog()
                                 onUpdateCell(safeSheetIndex, coord.row, coord.col, "")
                             },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -622,7 +655,7 @@ fun ExcelWorkbookView(
                             Text(stringResource(R.string.action_clear))
                         }
                     }
-                    TextButton(onClick = { editingCoord = null }) {
+                    TextButton(onClick = closeDialog) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 }

@@ -18,12 +18,14 @@ import android.print.pdf.PrintedPdfDocument
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.ExcelSheet
 import dev.rasne.intactfolio.model.ExcelWorkbookData
 import dev.rasne.intactfolio.model.WordDocumentData
 import dev.rasne.intactfolio.model.WordElement
 import dev.rasne.intactfolio.model.WordPage
+import dev.rasne.intactfolio.model.WordPageSetup
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -46,6 +48,37 @@ object DocumentPrintHelper {
         val colCount: Int,
         val pageW: Int,
         val pageH: Int
+    )
+
+    private sealed class WordPrintItem {
+        abstract val height: Float
+
+        data class BlankSpacer(override val height: Float) : WordPrintItem()
+
+        data class ParagraphBlock(
+            val layout: StaticLayout,
+            val spacingAfter: Float
+        ) : WordPrintItem() {
+            override val height: Float = layout.height + spacingAfter
+        }
+
+        data class TableRowBlock(
+            val layouts: List<StaticLayout>,
+            val colW: Float,
+            val rowH: Float,
+            val cellPad: Float,
+            val isHeader: Boolean,
+            val spacingAfter: Float = 0f
+        ) : WordPrintItem() {
+            override val height: Float = rowH + spacingAfter
+        }
+    }
+
+    private data class WordRenderPage(
+        val items: List<WordPrintItem>,
+        val marginLeft: Float,
+        val marginRight: Float,
+        val marginTop: Float
     )
 
     fun printPdf(context: Context, pdfFile: File, jobName: String, pageCount: Int) {
@@ -103,10 +136,11 @@ object DocumentPrintHelper {
         val attrs = PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
             .build()
-        val pages = document.pages.ifEmpty { listOf(WordPage(1, document.elements)) }
+        val sourcePages = document.pages.ifEmpty { listOf(WordPage(1, document.elements)) }
 
         val adapter = object : PrintDocumentAdapter() {
             private var printAttributes: PrintAttributes = attrs
+            private var renderedPages: List<WordRenderPage> = emptyList()
 
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -120,9 +154,12 @@ object DocumentPrintHelper {
                     return
                 }
                 printAttributes = newAttributes
+                val pageW = (newAttributes.mediaSize?.widthMils ?: 8270) * 72f / 1000f
+                val pageH = (newAttributes.mediaSize?.heightMils ?: 11690) * 72f / 1000f
+                renderedPages = layoutWordPrintPages(sourcePages, document.pageSetup, pageW, pageH)
                 val info = PrintDocumentInfo.Builder(jobName)
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(pages.size)
+                    .setPageCount(max(1, renderedPages.size))
                     .build()
                 callback.onLayoutFinished(info, newAttributes != oldAttributes)
             }
@@ -135,8 +172,9 @@ object DocumentPrintHelper {
             ) {
                 val pdfDoc = PrintedPdfDocument(context, printAttributes)
                 try {
+                    val pagesToDraw = renderedPages
                     val writtenPages = mutableListOf<PageRange>()
-                    for (idx in pages.indices) {
+                    for (idx in pagesToDraw.indices) {
                         if (cancellationSignal?.isCanceled == true) {
                             callback.onWriteCancelled()
                             return
@@ -144,11 +182,12 @@ object DocumentPrintHelper {
                         if (!containsPage(pageRanges, idx)) continue
 
                         val pdfPage = pdfDoc.startPage(idx)
-                        drawWordPageOnCanvas(
+                        drawWordRenderPageOnCanvas(
                             context = context,
                             canvas = pdfPage.canvas,
-                            pageData = pages[idx],
-                            totalPages = pages.size,
+                            renderPage = pagesToDraw[idx],
+                            pageNumber = idx + 1,
+                            totalPages = pagesToDraw.size,
                             pageW = pdfPage.info.pageWidth.toFloat(),
                             pageH = pdfPage.info.pageHeight.toFloat()
                         )
@@ -180,13 +219,17 @@ object DocumentPrintHelper {
     ) {
         val sheet = workbook.sheets.getOrNull(activeSheetIndex) ?: workbook.sheets.firstOrNull() ?: return
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-        val attrs = PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-            .build()
-
         val lastDataRow = max(1, sheet.cells.keys.maxOfOrNull { it.first } ?: 1)
         val lastDataCol = max(0, sheet.cells.keys.maxOfOrNull { it.second } ?: 0)
         val colCount = lastDataCol + 1
+        val mediaSize = if (colCount > 6) {
+            PrintAttributes.MediaSize.ISO_A4.asLandscape()
+        } else {
+            PrintAttributes.MediaSize.ISO_A4
+        }
+        val attrs = PrintAttributes.Builder()
+            .setMediaSize(mediaSize)
+            .build()
 
         val adapter = object : PrintDocumentAdapter() {
             private var printAttributes: PrintAttributes = attrs
@@ -269,20 +312,22 @@ object DocumentPrintHelper {
     }
 
     fun exportWordToPdf(context: Context, document: WordDocumentData, output: OutputStream) {
-        val pages = document.pages.ifEmpty { listOf(WordPage(1, document.elements)) }
+        val sourcePages = document.pages.ifEmpty { listOf(WordPage(1, document.elements)) }
         val pageW = document.pageSetup.widthPt.takeIf { it >= 200f }?.roundToInt() ?: 595
         val pageH = document.pageSetup.heightPt.takeIf { it >= 200f }?.roundToInt() ?: 842
+        val renderPages = layoutWordPrintPages(sourcePages, document.pageSetup, pageW.toFloat(), pageH.toFloat())
 
         val pdfDoc = PdfDocument()
         try {
-            pages.forEachIndexed { idx, pageData ->
+            renderPages.forEachIndexed { idx, renderPage ->
                 val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
                 val page = pdfDoc.startPage(pageInfo)
-                drawWordPageOnCanvas(
+                drawWordRenderPageOnCanvas(
                     context = context,
                     canvas = page.canvas,
-                    pageData = pageData,
-                    totalPages = pages.size,
+                    renderPage = renderPage,
+                    pageNumber = idx + 1,
+                    totalPages = renderPages.size,
                     pageW = pageW.toFloat(),
                     pageH = pageH.toFloat()
                 )
@@ -367,10 +412,144 @@ object DocumentPrintHelper {
         return "\"${value.replace("\"", "\"\"")}\""
     }
 
-    private fun drawWordPageOnCanvas(
+    private fun layoutWordPrintPages(
+        sourcePages: List<WordPage>,
+        pageSetup: WordPageSetup,
+        pageW: Float,
+        pageH: Float
+    ): List<WordRenderPage> {
+        val marginLeft = pageSetup.marginLeftPt.coerceIn(32f, pageW * 0.25f)
+        val marginRight = pageSetup.marginRightPt.coerceIn(32f, pageW * 0.25f)
+        val marginTop = pageSetup.marginTopPt.coerceIn(36f, pageH * 0.2f)
+        val marginBottom = pageSetup.marginBottomPt.coerceIn(44f, pageH * 0.2f)
+        val contentW = (pageW - marginLeft - marginRight).toInt().coerceAtLeast(100)
+        val usableH = max(120f, pageH - marginTop - marginBottom - 16f)
+
+        val result = mutableListOf<WordRenderPage>()
+
+        for (pageData in sourcePages) {
+            val currentItems = mutableListOf<WordPrintItem>()
+            var usedH = 0f
+
+            fun flushCurrentPage() {
+                result.add(
+                    WordRenderPage(
+                        items = currentItems.toList(),
+                        marginLeft = marginLeft,
+                        marginRight = marginRight,
+                        marginTop = marginTop
+                    )
+                )
+                currentItems.clear()
+                usedH = 0f
+            }
+
+            fun pushItem(item: WordPrintItem) {
+                if (currentItems.isNotEmpty() && usedH + item.height > usableH) {
+                    flushCurrentPage()
+                }
+                currentItems.add(item)
+                usedH += item.height
+            }
+
+            for (el in pageData.elements) {
+                when (el) {
+                    is WordElement.WordParagraph -> {
+                        if (el.text.isBlank()) {
+                            pushItem(WordPrintItem.BlankSpacer(10f))
+                            continue
+                        }
+                        val fontSize = when {
+                            el.headingLevel == 1 -> 18f
+                            el.headingLevel == 2 -> 15f
+                            el.headingLevel >= 3 -> 13f
+                            else -> 11f
+                        }
+                        val bold = el.isBold || el.isHeading
+                        val style = when {
+                            bold && el.isItalic -> Typeface.BOLD_ITALIC
+                            bold -> Typeface.BOLD
+                            el.isItalic -> Typeface.ITALIC
+                            else -> Typeface.NORMAL
+                        }
+                        val resolvedColor = el.colorHex?.takeIf { it.isNotBlank() }?.let { hex ->
+                            try {
+                                Color.parseColor("#${hex.trim().removePrefix("#")}")
+                            } catch (_: Exception) {
+                                Color.rgb(26, 28, 30)
+                            }
+                        } ?: Color.rgb(26, 28, 30)
+
+                        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = resolvedColor
+                            textSize = fontSize
+                            typeface = Typeface.create(Typeface.DEFAULT, style)
+                            isUnderlineText = el.isUnderline
+                        }
+                        val align = when (el.alignment?.lowercase()) {
+                            "center" -> Layout.Alignment.ALIGN_CENTER
+                            "right", "end" -> Layout.Alignment.ALIGN_OPPOSITE
+                            else -> Layout.Alignment.ALIGN_NORMAL
+                        }
+                        val layout = StaticLayout.Builder
+                            .obtain(el.text, 0, el.text.length, textPaint, contentW)
+                            .setAlignment(align)
+                            .setLineSpacing(2f, 1.15f)
+                            .build()
+                        val spacingAfter = if (el.isHeading) 10f else 7f
+                        pushItem(WordPrintItem.ParagraphBlock(layout = layout, spacingAfter = spacingAfter))
+                    }
+                    is WordElement.WordTable -> {
+                        val rows = el.rows
+                        if (rows.isEmpty()) continue
+                        val colCount = max(1, rows.maxOf { it.cells.size })
+                        val colW = contentW.toFloat() / colCount
+                        val cellPad = 5f
+                        val cellTextW = (colW - cellPad * 2f).toInt().coerceAtLeast(20)
+
+                        for ((rowIdx, row) in rows.withIndex()) {
+                            val rowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.rgb(26, 28, 30)
+                                textSize = 10f
+                                typeface = if (rowIdx == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                            }
+                            val layouts = (0 until colCount).map { colIdx ->
+                                val cellText = row.cells.getOrNull(colIdx)?.text ?: ""
+                                StaticLayout.Builder
+                                    .obtain(cellText, 0, cellText.length, rowPaint, cellTextW)
+                                    .setLineSpacing(1f, 1.1f)
+                                    .build()
+                            }
+                            val rowH = max(20f, (layouts.maxOfOrNull { it.height } ?: 12) + cellPad * 2f)
+                            val spacingAfter = if (rowIdx == rows.lastIndex) 10f else 0f
+                            pushItem(
+                                WordPrintItem.TableRowBlock(
+                                    layouts = layouts,
+                                    colW = colW,
+                                    rowH = rowH,
+                                    cellPad = cellPad,
+                                    isHeader = rowIdx == 0,
+                                    spacingAfter = spacingAfter
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            flushCurrentPage()
+        }
+
+        if (result.isEmpty()) {
+            result.add(WordRenderPage(emptyList(), marginLeft, marginRight, marginTop))
+        }
+        return result
+    }
+
+    private fun drawWordRenderPageOnCanvas(
         context: Context,
         canvas: Canvas,
-        pageData: WordPage,
+        renderPage: WordRenderPage,
+        pageNumber: Int,
         totalPages: Int,
         pageW: Float,
         pageH: Float
@@ -389,111 +568,46 @@ object DocumentPrintHelper {
             textSize = 9.5f
         }
 
-        val marginX = 48f
-        val marginTop = 48f
-        val marginBottom = 48f
-        val contentW = (pageW - marginX * 2f).toInt().coerceAtLeast(100)
+        val marginLeft = renderPage.marginLeft
+        val marginRight = renderPage.marginRight
+        var y = renderPage.marginTop
+        val contentClipBottom = pageH - 36f
 
-        var y = marginTop
-        val maxY = pageH - marginBottom - 16f
-
-        for (el in pageData.elements) {
-            if (y >= maxY) break
-            when (el) {
-                is WordElement.WordParagraph -> {
-                    if (el.text.isBlank()) {
-                        y += 10f
-                        continue
-                    }
-                    val fontSize = when {
-                        el.headingLevel == 1 -> 18f
-                        el.headingLevel == 2 -> 15f
-                        el.headingLevel >= 3 -> 13f
-                        else -> 11f
-                    }
-                    val bold = el.isBold || el.isHeading
-                    val style = when {
-                        bold && el.isItalic -> Typeface.BOLD_ITALIC
-                        bold -> Typeface.BOLD
-                        el.isItalic -> Typeface.ITALIC
-                        else -> Typeface.NORMAL
-                    }
-                    val resolvedColor = el.colorHex?.takeIf { it.isNotBlank() }?.let { hex ->
-                        try {
-                            Color.parseColor("#${hex.trim().removePrefix("#")}")
-                        } catch (_: Exception) {
-                            Color.rgb(26, 28, 30)
-                        }
-                    } ?: Color.rgb(26, 28, 30)
-
-                    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = resolvedColor
-                        textSize = fontSize
-                        typeface = Typeface.create(Typeface.DEFAULT, style)
-                        isUnderlineText = el.isUnderline
-                    }
-                    val align = when (el.alignment?.lowercase()) {
-                        "center" -> Layout.Alignment.ALIGN_CENTER
-                        "right", "end" -> Layout.Alignment.ALIGN_OPPOSITE
-                        else -> Layout.Alignment.ALIGN_NORMAL
-                    }
-                    val layout = StaticLayout.Builder
-                        .obtain(el.text, 0, el.text.length, textPaint, contentW)
-                        .setAlignment(align)
-                        .setLineSpacing(2f, 1.15f)
-                        .build()
-
-                    canvas.save()
-                    canvas.translate(marginX, y)
-                    layout.draw(canvas)
-                    canvas.restore()
-                    y += layout.height + if (el.isHeading) 10f else 7f
+        canvas.save()
+        canvas.clipRect(0f, 0f, pageW, contentClipBottom)
+        for (item in renderPage.items) {
+            when (item) {
+                is WordPrintItem.BlankSpacer -> {
+                    y += item.height
                 }
-                is WordElement.WordTable -> {
-                    val rows = el.rows
-                    if (rows.isEmpty()) continue
-                    val colCount = max(1, rows.maxOf { it.cells.size })
-                    val colW = contentW.toFloat() / colCount
-                    val cellPad = 5f
-                    val cellTextW = (colW - cellPad * 2f).toInt().coerceAtLeast(20)
-
-                    for ((rowIdx, row) in rows.withIndex()) {
-                        if (y >= maxY) break
-                        val rowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.rgb(26, 28, 30)
-                            textSize = 10f
-                            typeface = if (rowIdx == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                is WordPrintItem.ParagraphBlock -> {
+                    canvas.save()
+                    canvas.translate(marginLeft, y)
+                    item.layout.draw(canvas)
+                    canvas.restore()
+                    y += item.height
+                }
+                is WordPrintItem.TableRowBlock -> {
+                    for (colIdx in item.layouts.indices) {
+                        val left = marginLeft + colIdx * item.colW
+                        if (item.isHeader) {
+                            canvas.drawRect(left, y, left + item.colW, y + item.rowH, headerBgPaint)
                         }
-                        val layouts = (0 until colCount).map { colIdx ->
-                            val cellText = row.cells.getOrNull(colIdx)?.text ?: ""
-                            StaticLayout.Builder
-                                .obtain(cellText, 0, cellText.length, rowPaint, cellTextW)
-                                .setLineSpacing(1f, 1.1f)
-                                .build()
-                        }
-                        val rowH = max(20f, (layouts.maxOfOrNull { it.height } ?: 12) + cellPad * 2f)
-
-                        for (colIdx in 0 until colCount) {
-                            val left = marginX + colIdx * colW
-                            if (rowIdx == 0) {
-                                canvas.drawRect(left, y, left + colW, y + rowH, headerBgPaint)
-                            }
-                            canvas.drawRect(left, y, left + colW, y + rowH, borderPaint)
-                            canvas.save()
-                            canvas.translate(left + cellPad, y + cellPad)
-                            layouts[colIdx].draw(canvas)
-                            canvas.restore()
-                        }
-                        y += rowH
+                        canvas.drawRect(left, y, left + item.colW, y + item.rowH, borderPaint)
+                        canvas.save()
+                        canvas.translate(left + item.cellPad, y + item.cellPad)
+                        item.layouts[colIdx].draw(canvas)
+                        canvas.restore()
                     }
-                    y += 10f
+                    y += item.height
                 }
             }
         }
+        canvas.restore()
 
-        val footerText = context.getString(R.string.word_page_footer, pageData.pageNumber, totalPages)
+        val footerText = context.getString(R.string.word_page_footer, pageNumber, totalPages)
         val footerW = footerPaint.measureText(footerText)
-        canvas.drawText(footerText, pageW - marginX - footerW, pageH - 28f, footerPaint)
+        canvas.drawText(footerText, pageW - marginRight - footerW, pageH - 22f, footerPaint)
     }
 
     private fun drawExcelPageOnCanvas(
@@ -508,6 +622,18 @@ object DocumentPrintHelper {
         pageNum: Int,
         totalPages: Int
     ) {
+        val marginX = 36f
+        val rowHeaderW = 28f
+        val tableW = pageW - marginX * 2f
+        val safeColCount = max(1, colCount)
+        val dataColW = ((tableW - rowHeaderW) / safeColCount).coerceAtLeast(18f)
+        val adaptiveFontSize = when {
+            dataColW < 28f -> 6.5f
+            dataColW < 40f -> 8f
+            else -> 9.5f
+        }
+        val rowH = 20f
+
         val borderPaint = Paint().apply {
             color = Color.rgb(180, 184, 192)
             strokeWidth = 0.6f
@@ -524,31 +650,26 @@ object DocumentPrintHelper {
         }
         val headerTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(26, 28, 30)
-            textSize = 9.5f
+            textSize = adaptiveFontSize
             typeface = Typeface.DEFAULT_BOLD
         }
         val cellTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(26, 28, 30)
-            textSize = 9.5f
+            textSize = adaptiveFontSize
         }
         val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(110, 114, 122)
             textSize = 9f
         }
 
-        val marginX = 36f
-        val rowHeaderW = 28f
-        val tableW = pageW - marginX * 2f
-        val dataColW = max(36f, (tableW - rowHeaderW) / colCount)
-        val rowH = 20f
-
         var y = 40f
         canvas.drawText(sheet.name, marginX, y, titlePaint)
         y += 14f
 
         drawGridCell(canvas, "#", marginX, y, rowHeaderW, rowH, headerTextPaint, headerBgPaint, borderPaint, center = true)
-        for (col in 0 until colCount) {
+        for (col in 0 until safeColCount) {
             val left = marginX + rowHeaderW + col * dataColW
+            if (left >= pageW - marginX + 0.5f) break
             drawGridCell(
                 canvas,
                 XlsxEngine.colIndexToLetter(col),
@@ -566,8 +687,9 @@ object DocumentPrintHelper {
 
         for (r in startRow..endRow) {
             drawGridCell(canvas, r.toString(), marginX, y, rowHeaderW, rowH, headerTextPaint, headerBgPaint, borderPaint, center = true)
-            for (col in 0 until colCount) {
+            for (col in 0 until safeColCount) {
                 val left = marginX + rowHeaderW + col * dataColW
+                if (left >= pageW - marginX + 0.5f) break
                 val cell = sheet.cells[r to col]
                 val value = cell?.value ?: ""
                 val paint = if (r == 1) headerTextPaint else cellTextPaint
@@ -612,16 +734,18 @@ object DocumentPrintHelper {
         canvas.drawRect(left, top, left + width, top + height, borderPaint)
         if (text.isEmpty()) return
 
+        val availWidth = (width - 6f).coerceAtLeast(4f)
+        val drawnText = TextUtils.ellipsize(text, textPaint, availWidth, TextUtils.TruncateAt.END).toString()
         canvas.save()
         canvas.clipRect(left + 2f, top + 1f, left + width - 2f, top + height - 1f)
-        val textW = textPaint.measureText(text)
+        val textW = textPaint.measureText(drawnText)
         val baseline = top + height / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
         val x = when {
             center -> left + max(3f, (width - textW) / 2f)
-            alignRight -> left + width - 4f - textW
-            else -> left + 4f
+            alignRight -> max(left + 3f, left + width - 4f - textW)
+            else -> left + 3f
         }
-        canvas.drawText(text, x, baseline, textPaint)
+        canvas.drawText(drawnText, x, baseline, textPaint)
         canvas.restore()
     }
 

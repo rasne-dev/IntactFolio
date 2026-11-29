@@ -202,7 +202,7 @@ fun TextEditDialog(
                 ) {
                     OutlinedButton(
                         onClick = { showDeleteConfirmation = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
                         Icon(
@@ -211,16 +211,19 @@ fun TextEditDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_delete), maxLines = 1)
+                        Text(stringResource(R.string.action_delete), maxLines = 1, softWrap = false)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.action_cancel), maxLines = 1)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(stringResource(R.string.action_cancel), maxLines = 1, softWrap = false)
                         }
                         Button(
                             enabled = hasAnyChange,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             onClick = {
                                 if (editedText.isBlank()) {
                                     showDeleteConfirmation = true
@@ -241,7 +244,7 @@ fun TextEditDialog(
                                 }
                             }
                         ) {
-                            Text(stringResource(R.string.action_apply), maxLines = 1)
+                            Text(stringResource(R.string.action_apply), maxLines = 1, softWrap = false)
                         }
                     }
                 }

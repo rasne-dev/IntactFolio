@@ -32,9 +32,35 @@ class PdfEngine(private val context: Context) {
     // Mutex to prevent concurrent PdfRenderer access (Android requires single-threaded usage)
     private val rendererMutex = Mutex()
 
-    private companion object {
+    companion object {
         /** Tek bir sayfa bitmap'i için piksel bütçesi (~48 MB ARGB_8888). Büyük sayfalarda OOM'u önler. */
-        const val MAX_RENDER_PIXELS = 12_000_000L
+        private const val MAX_RENDER_PIXELS = 12_000_000L
+
+        /**
+         * Örneklenen ARGB piksellerinin kanal bazlı medyanını 0..1 RGB üçlüsü olarak hesaplar.
+         * Medyan kullanımı, kenardaki ince çizgilerin veya harf piksellerinin arka plan rengini bozmasını önler.
+         */
+        internal fun computeMedianRgb(pixels: IntArray): Triple<Float, Float, Float> {
+            if (pixels.isEmpty()) return Triple(1f, 1f, 1f)
+            val n = pixels.size
+            val rs = IntArray(n)
+            val gs = IntArray(n)
+            val bs = IntArray(n)
+            for (i in 0 until n) {
+                val c = pixels[i]
+                rs[i] = (c ushr 16) and 0xFF
+                gs[i] = (c ushr 8) and 0xFF
+                bs[i] = c and 0xFF
+            }
+            rs.sort()
+            gs.sort()
+            bs.sort()
+            val mid = n / 2
+            val r = if (n % 2 == 1) rs[mid] else (rs[mid - 1] + rs[mid]) / 2
+            val g = if (n % 2 == 1) gs[mid] else (gs[mid - 1] + gs[mid]) / 2
+            val b = if (n % 2 == 1) bs[mid] else (bs[mid - 1] + bs[mid]) / 2
+            return Triple(r / 255f, g / 255f, b / 255f)
+        }
     }
 
     suspend fun openFile(file: File): Int = withContext(Dispatchers.IO) {
@@ -314,6 +340,71 @@ class PdfEngine(private val context: Context) {
     }
 
     /**
+     * Metin bloğunun dış çevresindeki piksellerden sayfa arka plan rengini örnekler.
+     * rendererMutex kilidi altındayken ve nativeRenderer henüz kapatılmadan çağrılmalıdır.
+     */
+    private fun sampleBackgroundColorLocked(pageIndex: Int, normalizedBounds: RectF): Triple<Float, Float, Float> {
+        val renderer = nativeRenderer ?: return Triple(1f, 1f, 1f)
+        if (pageIndex < 0 || pageIndex >= renderer.pageCount) return Triple(1f, 1f, 1f)
+        var bitmap: Bitmap? = null
+        val page = try {
+            renderer.openPage(pageIndex)
+        } catch (_: Exception) {
+            return Triple(1f, 1f, 1f)
+        }
+        try {
+            val scale = PageGeometry.cappedRenderScale(page.width, page.height, 1.0f, 1_500_000L)
+            val bmpW = (page.width * scale).toInt().coerceAtLeast(16)
+            val bmpH = (page.height * scale).toInt().coerceAtLeast(16)
+            bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+            val pad = 3
+            val x1 = (normalizedBounds.left * bmpW).toInt()
+            val y1 = (normalizedBounds.top * bmpH).toInt()
+            val x2 = (normalizedBounds.right * bmpW).toInt()
+            val y2 = (normalizedBounds.bottom * bmpH).toInt()
+
+            val topY = (y1 - pad).coerceIn(0, bmpH - 1)
+            val botY = (y2 + pad).coerceIn(0, bmpH - 1)
+            val leftX = (x1 - pad).coerceIn(0, bmpW - 1)
+            val rightX = (x2 + pad).coerceIn(0, bmpW - 1)
+            val clampedX1 = x1.coerceIn(0, bmpW - 1)
+            val clampedX2 = x2.coerceIn(clampedX1, bmpW - 1)
+            val clampedY1 = y1.coerceIn(0, bmpH - 1)
+            val clampedY2 = y2.coerceIn(clampedY1, bmpH - 1)
+
+            val samples = IntArray(40)
+            var count = 0
+            val stepsH = 12
+            val spanX = (clampedX2 - clampedX1).coerceAtLeast(1)
+            for (i in 0..stepsH) {
+                val sx = (clampedX1 + (spanX * i) / stepsH).coerceIn(0, bmpW - 1)
+                if (count < samples.size) samples[count++] = bitmap.getPixel(sx, topY)
+                if (count < samples.size) samples[count++] = bitmap.getPixel(sx, botY)
+            }
+            val stepsV = 5
+            val spanY = (clampedY2 - clampedY1).coerceAtLeast(1)
+            for (i in 0..stepsV) {
+                val sy = (clampedY1 + (spanY * i) / stepsV).coerceIn(0, bmpH - 1)
+                if (count < samples.size) samples[count++] = bitmap.getPixel(leftX, sy)
+                if (count < samples.size) samples[count++] = bitmap.getPixel(rightX, sy)
+            }
+            return computeMedianRgb(samples.copyOf(count))
+        } catch (_: Throwable) {
+            return Triple(1f, 1f, 1f)
+        } finally {
+            try {
+                page.close()
+            } catch (_: Exception) {}
+            try {
+                bitmap?.recycle()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
      * Applies a modification directly to the working PDF file,
      * re-opens renderer handles, allowing instant live re-rendering.
      */
@@ -323,6 +414,10 @@ class PdfEngine(private val context: Context) {
     ): Result<PdfTextBlock?> = withContext(Dispatchers.IO) {
         rendererMutex.withLock {
             try {
+                val (bgR, bgG, bgB) = sampleBackgroundColorLocked(
+                    operation.targetBlock.pageIndex,
+                    operation.targetBlock.normalizedBounds
+                )
                 closeRendererHandles()
 
                 var updatedBlock: PdfTextBlock? = null
@@ -353,7 +448,7 @@ class PdfEngine(private val context: Context) {
                         val padX = maxOf(4f, operation.targetBlock.fontSize * 0.12f)
                         val padY = maxOf(3f, operation.targetBlock.fontSize * 0.16f)
 
-                        contentStream.setNonStrokingColor(1f, 1f, 1f)
+                        contentStream.setNonStrokingColor(bgR, bgG, bgB)
                         contentStream.addRect(
                             bounds.left - padX,
                             pdfY - padY,
@@ -606,6 +701,7 @@ class PdfEngine(private val context: Context) {
     ): Result<PdfTextBlock> = withContext(Dispatchers.IO) {
         rendererMutex.withLock {
             try {
+                val (bgR, bgG, bgB) = sampleBackgroundColorLocked(block.pageIndex, block.normalizedBounds)
                 closeRendererHandles()
 
                 var updatedBlock: PdfTextBlock? = null
@@ -627,7 +723,7 @@ class PdfEngine(private val context: Context) {
                         )
                         enterDisplaySpace(contentStream, page)
 
-                        // 1. Cover original text with whiteout
+                        // 1. Cover original text with sampled background color
                         val bounds = block.pdfBounds
                         val pdfY = pageHeight - bounds.bottom
                         val boxHeight = bounds.height()
@@ -636,7 +732,7 @@ class PdfEngine(private val context: Context) {
                         val padX = maxOf(4f, block.fontSize * 0.12f)
                         val padY = maxOf(3f, block.fontSize * 0.16f)
 
-                        contentStream.setNonStrokingColor(1f, 1f, 1f)
+                        contentStream.setNonStrokingColor(bgR, bgG, bgB)
                         contentStream.addRect(
                             bounds.left - padX,
                             pdfY - padY,
@@ -831,6 +927,14 @@ class PdfEngine(private val context: Context) {
                 return@withContext Result.failure(e)
             }
         }
+    }
+
+    suspend fun createBlankPdf(targetFile: File): File = withContext(Dispatchers.IO) {
+        PDDocument().use { document ->
+            document.addPage(PDPage(PDRectangle.A4))
+            document.save(targetFile)
+        }
+        return@withContext targetFile
     }
 
     suspend fun createSamplePdf(targetFile: File): File = withContext(Dispatchers.IO) {

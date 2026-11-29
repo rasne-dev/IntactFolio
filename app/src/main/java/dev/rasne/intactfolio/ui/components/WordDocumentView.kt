@@ -81,6 +81,7 @@ private val EditHighlightBorder = Color(0xFF1565C0)
 
 @Composable
 fun WordDocumentView(
+    documentSessionId: Long,
     document: WordDocumentData,
     viewerMode: ViewerMode,
     isEditing: Boolean,
@@ -100,13 +101,17 @@ fun WordDocumentView(
     onDeleteElement: (bodyIndex: Int) -> Unit,
     onUpdateTableCell: (bodyIndex: Int, rowIndex: Int, colIndex: Int, newText: String) -> Unit
 ) {
-    var editingParagraph by remember { mutableStateOf<WordElement.WordParagraph?>(null) }
-    var editingTableCell by remember { mutableStateOf<EditingTableCellTarget?>(null) }
+    var editingParagraph by remember(documentSessionId) { mutableStateOf<WordElement.WordParagraph?>(null) }
+    var editingTableCell by remember(documentSessionId) { mutableStateOf<EditingTableCellTarget?>(null) }
 
     val pages = remember(document) {
         document.pages.ifEmpty { listOf(WordPage(1, document.elements)) }
     }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(documentSessionId) {
+        listState.scrollToItem(0)
+    }
 
     LaunchedEffect(scrollToPageRequest) {
         val (targetPage, _) = scrollToPageRequest ?: return@LaunchedEffect
@@ -116,7 +121,21 @@ fun WordDocumentView(
     }
 
     LaunchedEffect(listState, pages.size) {
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val visibleItems = layoutInfo.visibleItemsInfo
+            if (visibleItems.isEmpty()) {
+                listState.firstVisibleItemIndex
+            } else {
+                val viewportStart = layoutInfo.viewportStartOffset
+                val viewportEnd = layoutInfo.viewportEndOffset
+                visibleItems.maxByOrNull { item ->
+                    val visibleTop = maxOf(item.offset, viewportStart)
+                    val visibleBottom = minOf(item.offset + item.size, viewportEnd)
+                    (visibleBottom - visibleTop).coerceAtLeast(0)
+                }?.index ?: listState.firstVisibleItemIndex
+            }
+        }
             .distinctUntilChanged()
             .collect { index ->
                 if (index in pages.indices) {
@@ -296,19 +315,35 @@ fun WordDocumentView(
                 }
             },
             confirmButton = {
+                val initialAlignment = when (para.alignment?.lowercase()) {
+                    "center" -> "center"
+                    "right", "end" -> "right"
+                    "both", "justify" -> "both"
+                    else -> "left"
+                }
+                val initialColorRgb = parseHexColorRgb(para.colorHex)
+                val hasChanges = textInput != para.text ||
+                    isBold != para.isBold ||
+                    isItalic != para.isItalic ||
+                    isUnderline != para.isUnderline ||
+                    alignment != initialAlignment ||
+                    headingLevel != para.headingLevel.coerceIn(0, 3) ||
+                    colorRgb != initialColorRgb
                 TextButton(
                     onClick = {
                         editingParagraph = null
-                        onUpdateParagraph(
-                            para.bodyIndex,
-                            textInput,
-                            isBold,
-                            isItalic,
-                            isUnderline,
-                            alignment,
-                            headingLevel,
-                            colorRgbToHex(colorRgb)
-                        )
+                        if (hasChanges) {
+                            onUpdateParagraph(
+                                para.bodyIndex,
+                                textInput,
+                                isBold,
+                                isItalic,
+                                isUnderline,
+                                alignment,
+                                headingLevel,
+                                colorRgbToHex(colorRgb)
+                            )
+                        }
                     }
                 ) {
                     Text(stringResource(R.string.action_save))
@@ -444,6 +479,7 @@ private fun WordPageSheet(
                             is WordElement.WordTable -> {
                                 WordPageTableItem(
                                     table = element,
+                                    availableWidth = (paperWidth - padLeft - padRight).coerceAtLeast(180.dp),
                                     isEditMode = isEditMode,
                                     isHighlighted = element.id == highlightedElementId,
                                     onCellClick = { rowIdx, colIdx, text ->
@@ -551,6 +587,7 @@ private fun WordPageParagraphItem(
 @Composable
 private fun WordPageTableItem(
     table: WordElement.WordTable,
+    availableWidth: Dp,
     isEditMode: Boolean,
     isHighlighted: Boolean,
     onCellClick: (rowIndex: Int, colIndex: Int, text: String) -> Unit
@@ -561,6 +598,8 @@ private fun WordPageTableItem(
         isEditMode -> EditHighlightBorder.copy(alpha = 0.45f)
         else -> PaperTableBorder
     }
+    val colCount = (table.rows.maxOfOrNull { it.cells.size } ?: 1).coerceAtLeast(1)
+    val cellWidth = maxOf(112.dp, availableWidth / colCount)
 
     Column(
         modifier = Modifier
@@ -573,7 +612,7 @@ private fun WordPageTableItem(
                 row.cells.forEachIndexed { colIdx, cell ->
                     Box(
                         modifier = Modifier
-                            .width(136.dp)
+                            .width(cellWidth)
                             .border(0.5.dp, PaperTableBorder)
                             .background(if (rowIdx == 0) PaperTableHeaderBg else PaperBackground)
                             .then(

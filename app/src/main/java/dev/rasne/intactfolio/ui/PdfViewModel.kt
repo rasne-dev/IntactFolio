@@ -62,6 +62,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private val _documentType = MutableStateFlow(DocumentType.PDF)
     val documentType: StateFlow<DocumentType> = _documentType.asStateFlow()
 
+    private val _documentSessionId = MutableStateFlow(0L)
+    val documentSessionId: StateFlow<Long> = _documentSessionId.asStateFlow()
+
     private val _viewerMode = MutableStateFlow(ViewerMode.VIEW)
     val viewerMode: StateFlow<ViewerMode> = _viewerMode.asStateFlow()
 
@@ -140,6 +143,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusUndoable = MutableStateFlow(false)
     val statusUndoable: StateFlow<Boolean> = _statusUndoable.asStateFlow()
 
+    private val _pendingIncomingUri = MutableStateFlow<Uri?>(null)
+    val pendingIncomingUri: StateFlow<Uri?> = _pendingIncomingUri.asStateFlow()
+
     private var revisionCounter = 0L
     private val _revision = MutableStateFlow(0L)
     private val _savedRevision = MutableStateFlow(0L)
@@ -150,7 +156,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private var workingFile: File? = null
     private var documentTitle: String = ""
     private var documentGeneration = 0L
-    private var pageLoadGeneration = 0L
     private var searchJob: Job? = null
     private val undoHistory = mutableListOf<UndoSnapshot>()
     private val pageBlocksCache = mutableMapOf<Int, MutableList<PdfTextBlock>>()
@@ -218,49 +223,44 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _viewerMode.value = if (_viewerMode.value == ViewerMode.VIEW) ViewerMode.EDIT else ViewerMode.VIEW
     }
 
-    fun loadSamplePdf() {
-        val generation = ++documentGeneration
-        viewModelScope.launch {
-            _loadState.value = PdfLoadState.Loading
-            try {
-                val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.pdf")
-                engine.createSamplePdf(sampleFile)
-                openFile(sampleFile, str(R.string.sample_pdf_title), DocumentType.PDF, generation)
-            } catch (e: Exception) {
-                if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_pdf, e.message ?: ""))
-                }
-            }
+    fun handleExternalFileUri(uri: Uri) {
+        if (_loadState.value is PdfLoadState.Success && hasUnsavedChanges.value) {
+            _pendingIncomingUri.value = uri
+        } else {
+            openFromUri(uri)
         }
     }
 
-    fun loadSampleDocx() {
-        val generation = ++documentGeneration
-        viewModelScope.launch {
-            _loadState.value = PdfLoadState.Loading
-            try {
-                val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.docx")
-                withContext(Dispatchers.IO) { docxEngine.createSampleDocx(sampleFile) }
-                openFile(sampleFile, str(R.string.sample_docx_title), DocumentType.DOCX, generation)
-            } catch (e: Exception) {
-                if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_docx, e.message ?: ""))
-                }
-            }
-        }
+    fun clearPendingIncomingUri() {
+        _pendingIncomingUri.value = null
     }
 
-    fun loadSampleXlsx() {
+    fun createBlankDocument(docType: DocumentType) {
         val generation = ++documentGeneration
         viewModelScope.launch {
             _loadState.value = PdfLoadState.Loading
             try {
-                val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.xlsx")
-                withContext(Dispatchers.IO) { xlsxEngine.createSampleXlsx(sampleFile) }
-                openFile(sampleFile, str(R.string.sample_xlsx_title), DocumentType.XLSX, generation)
+                val cacheDir = getApplication<Application>().cacheDir
+                val blankFile = File(cacheDir, "blank_${System.currentTimeMillis()}.${docType.extension}")
+                val title = when (docType) {
+                    DocumentType.PDF -> {
+                        engine.createBlankPdf(blankFile)
+                        str(R.string.new_pdf_title)
+                    }
+                    DocumentType.DOCX -> {
+                        withContext(Dispatchers.IO) { docxEngine.createBlankDocx(blankFile) }
+                        str(R.string.new_docx_title)
+                    }
+                    DocumentType.XLSX -> {
+                        val sheetName = str(R.string.sheet_fallback_name, 1)
+                        withContext(Dispatchers.IO) { xlsxEngine.createBlankXlsx(blankFile, sheetName) }
+                        str(R.string.new_xlsx_title)
+                    }
+                }
+                openFile(blankFile, title, docType, generation, startInEditMode = true)
             } catch (e: Exception) {
                 if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_xlsx, e.message ?: ""))
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_create_blank, e.message ?: ""))
                 }
             }
         }
@@ -409,7 +409,8 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         sourceFile: File,
         title: String,
         docType: DocumentType,
-        generation: Long
+        generation: Long,
+        startInEditMode: Boolean = false
     ) {
         if (generation != documentGeneration) {
             withContext(Dispatchers.IO) { sourceFile.delete() }
@@ -440,10 +441,13 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _excelWorkbook.value = null
         _activeSheetIndex.value = 0
         _documentType.value = docType
+        _documentSessionId.value = generation
 
         if (previousWorkFile != null && previousWorkFile != workFile) {
             withContext(Dispatchers.IO) { previousWorkFile.delete() }
         }
+
+        val initialMode = if (startInEditMode) ViewerMode.EDIT else ViewerMode.VIEW
 
         when (docType) {
             DocumentType.PDF -> {
@@ -459,7 +463,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _totalPages.value = count
                 _currentPage.value = 0
                 _editCount.value = 0
-                _viewerMode.value = ViewerMode.VIEW
+                _viewerMode.value = initialMode
                 _loadState.value = PdfLoadState.Success(count, title, DocumentType.PDF)
                 ensurePdfPageLoaded(0)
                 if (count > 1) ensurePdfPageLoaded(1)
@@ -472,7 +476,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _totalPages.value = pageCount
                 _currentPage.value = 0
                 _editCount.value = 0
-                _viewerMode.value = ViewerMode.VIEW
+                _viewerMode.value = initialMode
                 _loadState.value = PdfLoadState.Success(pageCount, title, DocumentType.DOCX)
             }
             DocumentType.XLSX -> {
@@ -483,7 +487,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _totalPages.value = workbookData.sheets.size
                 _currentPage.value = 0
                 _editCount.value = 0
-                _viewerMode.value = ViewerMode.VIEW
+                _viewerMode.value = initialMode
                 _loadState.value = PdfLoadState.Success(workbookData.sheets.size, title, DocumentType.XLSX)
             }
         }
@@ -601,6 +605,17 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        runSearch(query = query, debounceMs = 180L, navigateToResult = true)
+    }
+
+    private fun refreshActiveSearchIfNeeded() {
+        if (!_isSearchOpen.value) return
+        val currentQuery = _searchQuery.value
+        if (currentQuery.isBlank()) return
+        runSearch(query = currentQuery, debounceMs = 0L, navigateToResult = false)
+    }
+
+    private fun runSearch(query: String, debounceMs: Long, navigateToResult: Boolean) {
         searchJob?.cancel()
         if (query.isBlank()) {
             _searchMatches.value = emptyList()
@@ -612,8 +627,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         val activeGen = documentGeneration
         val docType = _documentType.value
         val activeWorkFile = workingFile
+        val previousItemId = _activeSearchMatch.value?.itemId
         searchJob = viewModelScope.launch {
-            delay(180)
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
             if (activeGen != documentGeneration) return@launch
 
             val trimmed = query.trim()
@@ -707,10 +725,18 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             if (activeGen != documentGeneration) return@launch
             _searchMatches.value = matches
             if (matches.isNotEmpty()) {
-                _activeSearchIndex.value = 0
-                val first = matches[0]
-                _activeSearchMatch.value = first
-                navigateToMatch(first)
+                val targetIndex = if (!navigateToResult && previousItemId != null) {
+                    val existingIdx = matches.indexOfFirst { it.itemId == previousItemId }
+                    if (existingIdx >= 0) existingIdx else _activeSearchIndex.value.coerceIn(0, matches.lastIndex)
+                } else {
+                    0
+                }
+                _activeSearchIndex.value = targetIndex
+                val selected = matches[targetIndex]
+                _activeSearchMatch.value = selected
+                if (navigateToResult) {
+                    navigateToMatch(selected)
+                }
             } else {
                 _activeSearchIndex.value = -1
                 _activeSearchMatch.value = null
@@ -839,6 +865,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 markModified()
+                refreshActiveSearchIfNeeded()
                 val updatedBitmap = engine.renderPage(pageIndex)
                 if (updatedBitmap != null) {
                     putRenderedPage(pageIndex, updatedBitmap)
@@ -912,6 +939,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     _textBlocks.value = currentList.toList()
                 }
                 markModified()
+                refreshActiveSearchIfNeeded()
 
                 val updatedBitmap = engine.renderPage(pageIndex)
                 if (updatedBitmap != null) {
@@ -964,6 +992,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     _textBlocks.value = currentList.toList()
                 }
                 markModified()
+                refreshActiveSearchIfNeeded()
 
                 val updatedBitmap = engine.renderPage(pageIndex)
                 if (updatedBitmap != null) {
@@ -1025,6 +1054,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _currentPage.value = targetPage
                 _selectedBlock.value = null
                 _pdfScrollRequest.value = targetPage to System.nanoTime()
+                refreshActiveSearchIfNeeded()
                 postStatus(str(R.string.status_page_added), undoable = snapshot != null)
                 ensurePdfPageLoaded(targetPage)
             }.onFailure { err ->
@@ -1081,6 +1111,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _currentPage.value = nextPage
                 _selectedBlock.value = null
                 _pdfScrollRequest.value = nextPage to System.nanoTime()
+                refreshActiveSearchIfNeeded()
                 postStatus(str(R.string.status_page_deleted), undoable = snapshot != null)
                 ensurePdfPageLoaded(nextPage)
             }.onFailure { err ->
@@ -1195,6 +1226,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     _currentPage.value = pageCount - 1
                 }
                 markModified()
+                refreshActiveSearchIfNeeded()
                 postStatus(str(successMessageId), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
@@ -1281,6 +1313,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _currentPage.value = _activeSheetIndex.value
                 markModified()
+                refreshActiveSearchIfNeeded()
                 postStatus(str(successMessageId), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
@@ -1372,6 +1405,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 postStatus(str(R.string.status_undone))
+                refreshActiveSearchIfNeeded()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1452,7 +1486,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeDocument() {
         documentGeneration++
-        pageLoadGeneration++
         engine.close()
         clearUndoHistory()
         resetPdfCaches()

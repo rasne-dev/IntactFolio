@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +30,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +71,9 @@ private fun PdfPageCanvasContent(
     var activeSpacingGuides by remember(bitmap) { mutableStateOf<List<SpacingGuide>>(emptyList()) }
 
     val viewConfiguration = LocalViewConfiguration.current
+    val density = LocalDensity.current
+    val touchTolerancePx = with(density) { 12.dp.toPx() }
+    val snapThresholdPx = with(density) { 8.dp.toPx() }
 
     LaunchedEffect(activeDraggedBlock) {
         onDragActiveChanged?.invoke(activeDraggedBlock != null)
@@ -151,16 +154,27 @@ private fun PdfPageCanvasContent(
                             val normX = down.position.x / widthPx
                             val normY = down.position.y / heightPx
 
-                            val toleranceX = 14f / widthPx
-                            val toleranceY = 14f / heightPx
+                            val toleranceX = touchTolerancePx / widthPx
+                            val toleranceY = touchTolerancePx / heightPx
 
                             val touchedBlock = textBlocks.firstOrNull { block ->
                                 val bounds = block.normalizedBounds
-                                normX >= (bounds.left - toleranceX) &&
-                                    normX <= (bounds.right + toleranceX) &&
-                                    normY >= (bounds.top - toleranceY) &&
-                                    normY <= (bounds.bottom + toleranceY)
-                            } ?: return@awaitEachGesture
+                                normX >= bounds.left && normX <= bounds.right &&
+                                    normY >= bounds.top && normY <= bounds.bottom
+                            } ?: textBlocks
+                                .filter { block ->
+                                    val bounds = block.normalizedBounds
+                                    normX >= (bounds.left - toleranceX) &&
+                                        normX <= (bounds.right + toleranceX) &&
+                                        normY >= (bounds.top - toleranceY) &&
+                                        normY <= (bounds.bottom + toleranceY)
+                                }
+                                .minByOrNull { block ->
+                                    val bounds = block.normalizedBounds
+                                    val dx = normX - bounds.centerX()
+                                    val dy = normY - bounds.centerY()
+                                    dx * dx + dy * dy
+                                } ?: return@awaitEachGesture
 
                             val otherRects = textBlocks
                                 .filter { it.id != touchedBlock.id }
@@ -212,8 +226,8 @@ private fun PdfPageCanvasContent(
                                             blockWidth = blockWidthNorm,
                                             blockHeight = blockHeightNorm,
                                             otherRects = otherRects,
-                                            snapThresholdX = 16f / widthPx,
-                                            snapThresholdY = 16f / heightPx,
+                                            snapThresholdX = snapThresholdPx / widthPx,
+                                            snapThresholdY = snapThresholdPx / heightPx,
                                             labels = alignmentLabels
                                         )
 
@@ -412,6 +426,7 @@ private fun PdfPageCanvasContent(
  */
 @Composable
 fun PdfDocumentScrollView(
+    documentSessionId: Long,
     totalPages: Int,
     pageBitmaps: Map<Int, Bitmap>,
     pageBlocksMap: Map<Int, List<PdfTextBlock>>,
@@ -426,10 +441,14 @@ fun PdfDocumentScrollView(
     onBlockMoved: ((block: PdfTextBlock, newNormX: Float, newNormY: Float) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-    var isAnyBlockDragging by remember { mutableStateOf(false) }
+    var scale by remember(documentSessionId) { mutableFloatStateOf(1f) }
+    var offsetX by remember(documentSessionId) { mutableFloatStateOf(0f) }
+    var offsetY by remember(documentSessionId) { mutableFloatStateOf(0f) }
+    var isAnyBlockDragging by remember(documentSessionId) { mutableStateOf(false) }
+
+    LaunchedEffect(documentSessionId) {
+        listState.scrollToItem(0)
+    }
 
     fun applyZoom(newScale: Float, focus: Offset, pan: Offset, viewW: Float, viewH: Float) {
         val cx = viewW / 2f
@@ -446,7 +465,9 @@ fun PdfDocumentScrollView(
 
     LaunchedEffect(scrollToPageRequest) {
         val target = scrollToPageRequest?.first ?: return@LaunchedEffect
-        if (target in 0 until totalPages && listState.firstVisibleItemIndex != target) {
+        if (target in 0 until totalPages &&
+            (listState.firstVisibleItemIndex != target || listState.firstVisibleItemScrollOffset != 0)
+        ) {
             listState.animateScrollToItem(target)
         }
     }
@@ -600,87 +621,5 @@ fun PdfDocumentScrollView(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PdfPageView(
-    bitmap: Bitmap,
-    textBlocks: List<PdfTextBlock>,
-    viewerMode: ViewerMode,
-    onBlockClick: (PdfTextBlock) -> Unit,
-    modifier: Modifier = Modifier,
-    highlightedBlockId: String? = null,
-    onBlockMoved: ((block: PdfTextBlock, newNormX: Float, newNormY: Float) -> Unit)? = null
-) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(bitmap) {
-        scale = 1f
-        offsetX = 0f
-        offsetY = 0f
-    }
-
-    var isBlockDragging by remember { mutableStateOf(false) }
-
-    fun applyZoom(newScale: Float, focus: Offset, pan: Offset, viewW: Float, viewH: Float) {
-        val cx = viewW / 2f
-        val cy = viewH / 2f
-        val ratio = newScale / scale
-        val targetX = focus.x + pan.x - cx - ratio * (focus.x - cx - offsetX)
-        val targetY = focus.y + pan.y - cy - ratio * (focus.y - cy - offsetY)
-        val maxX = (newScale - 1f) * viewW / 2f
-        val maxY = (newScale - 1f) * viewH / 2f
-        scale = newScale
-        offsetX = targetX.coerceIn(-maxX, maxX)
-        offsetY = targetY.coerceIn(-maxY, maxY)
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    if (!isBlockDragging) {
-                        val newScale = (scale * zoom).coerceIn(1f, 5f)
-                        applyZoom(newScale, centroid, pan, size.width.toFloat(), size.height.toFloat())
-                    }
-                }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onDoubleTap = { tapPosition ->
-                        if (scale > 1.01f) {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
-                        } else {
-                            applyZoom(2.5f, tapPosition, Offset.Zero, size.width.toFloat(), size.height.toFloat())
-                        }
-                    }
-                )
-            }
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                translationX = offsetX,
-                translationY = offsetY
-            )
-            .padding(12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        val aspectRatio = bitmap.width.toFloat() / bitmap.height.toFloat()
-        PdfPageCanvasContent(
-            bitmap = bitmap,
-            aspectRatio = aspectRatio,
-            textBlocks = textBlocks,
-            viewerMode = viewerMode,
-            highlightedBlockId = highlightedBlockId,
-            onBlockClick = onBlockClick,
-            onBlockMoved = onBlockMoved,
-            onDragActiveChanged = { isBlockDragging = it }
-        )
     }
 }

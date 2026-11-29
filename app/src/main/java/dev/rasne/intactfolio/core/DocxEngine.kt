@@ -230,6 +230,43 @@ class DocxEngine {
         parse(file)
     }
 
+    fun createBlankDocx(targetFile: File) {
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+            </Types>
+        """.trimIndent()
+
+        val rels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+            </Relationships>
+        """.trimIndent()
+
+        val documentXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:p><w:r><w:t></w:t></w:r></w:p>
+                    <w:sectPr>
+                        <w:pgSz w:w="11906" w:h="16838"/>
+                        <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+                    </w:sectPr>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(targetFile)).use { zos ->
+            writeZipEntry(zos, "[Content_Types].xml", contentTypes.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, "_rels/.rels", rels.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, DOCUMENT_ENTRY, documentXml.toByteArray(Charsets.UTF_8))
+        }
+    }
+
     fun createSampleDocx(targetFile: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -576,10 +613,13 @@ class DocxEngine {
     }
 
     private fun hasUnderlineRun(p: Element): Boolean {
-        val rPrs = directElementChildren(p)
+        val pPr = directElementChildren(p).firstOrNull { localNameOf(it) == "pPr" }
+        val pRPr = pPr?.let { directElementChildren(it).firstOrNull { c -> localNameOf(c) == "rPr" } }
+        val runRPrs = directElementChildren(p)
             .filter { localNameOf(it) == "r" }
             .mapNotNull { run -> directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" } }
-        return rPrs.any { rPr ->
+        val allRPrs = if (pRPr != null) listOf(pRPr) + runRPrs else runRPrs
+        return allRPrs.any { rPr ->
             val u = directElementChildren(rPr).firstOrNull { localNameOf(it) == "u" } ?: return@any false
             val v = attrByLocalName(u, "val")?.lowercase()
             v == null || v != "none"
@@ -587,10 +627,13 @@ class DocxEngine {
     }
 
     private fun extractRunColorHex(p: Element): String? {
-        val rPrs = directElementChildren(p)
+        val pPr = directElementChildren(p).firstOrNull { localNameOf(it) == "pPr" }
+        val pRPr = pPr?.let { directElementChildren(it).firstOrNull { c -> localNameOf(c) == "rPr" } }
+        val runRPrs = directElementChildren(p)
             .filter { localNameOf(it) == "r" }
             .mapNotNull { run -> directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" } }
-        for (rPr in rPrs) {
+        val allRPrs = if (pRPr != null) runRPrs + pRPr else runRPrs
+        for (rPr in allRPrs) {
             val c = directElementChildren(rPr).firstOrNull { localNameOf(it) == "color" } ?: continue
             val v = attrByLocalName(c, "val")?.uppercase() ?: continue
             if (v != "AUTO" && v.matches(Regex("^[0-9A-F]{6}$"))) {
@@ -761,6 +804,7 @@ class DocxEngine {
         colorHex: String? = null
     ) {
         val prefix = paragraph.prefix
+        val existingContent = extractParagraphContent(paragraph)
         var pPr: Element? = null
         var firstRPr: Element? = null
 
@@ -791,7 +835,21 @@ class DocxEngine {
         }
         toRemove.forEach { paragraph.removeChild(it) }
 
+        if (existingContent.breakBeforeText) {
+            appendPageBreakRun(doc, paragraph, prefix)
+        }
         appendTextRuns(doc, paragraph, prefix, newText, resolvedRPr)
+        if (existingContent.breakAfterText) {
+            appendPageBreakRun(doc, paragraph, prefix)
+        }
+    }
+
+    private fun appendPageBreakRun(doc: Document, paragraph: Element, prefix: String?) {
+        val run = createElement(doc, prefix, "r")
+        val br = createElement(doc, prefix, "br")
+        setWAttr(br, prefix, "type", "page")
+        run.appendChild(br)
+        paragraph.appendChild(run)
     }
 
     private fun appendTextRuns(

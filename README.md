@@ -1,19 +1,20 @@
 # IntactFolio 📄🛡️
 
-> **Free, ad-free & offline Android document viewer and editor for PDF, Word (`.docx`) and Excel (`.xlsx`), preserving document layout and structure.**  
-> *Sayfa ve belge yapısını bozmayan, ücretsiz, reklamsız ve %100 çevrimdışı Android PDF, Word ve Excel görüntüleyici ve düzenleyici.*
+> **Free, ad-free & offline Android document viewer, creator, and editor for PDF, DOCX, and XLSX, preserving document layout and structure.**  
+> *Sayfa ve belge yapısını bozmayan, ücretsiz, reklamsız ve %100 çevrimdışı Android PDF, DOCX ve XLSX görüntüleyici, oluşturucu ve düzenleyici.*
 
 ---
 
 ## English
 
-**IntactFolio** is an open-source, privacy-first Android application designed to view and edit **PDF**, **Word (`.docx`)**, and **Excel (`.xlsx`)** documents offline without breaking the original layout or file structure.
+**IntactFolio** is an open-source, privacy-first Android application designed to view, create, and edit **PDF**, **DOCX**, and **XLSX** documents offline without breaking the original layout or file structure.
 
 ### ✨ Highlights
 * **📐 Layout & Structure Preserving:**
-  * **PDF:** Edit, move, add, or hide text blocks and insert pages without breaking page alignment.
-  * **Word (`.docx`):** Desktop-style page-by-page Print Layout viewing and structure-preserving paragraph, table cell, and page editing.
-  * **Excel (`.xlsx`):** Multi-sheet viewing with sticky row/column headers and structure-preserving cell, formula, row, and column editing.
+  * **PDF:** Edit, move, add, or hide text blocks (with page background-color sampling) and insert/delete pages without breaking page alignment.
+  * **DOCX:** Desktop-style page-by-page Print Layout viewing and structure-preserving paragraph, table cell, formatting, and page editing, plus direct PDF export.
+  * **XLSX:** Multi-sheet viewing with sticky row/column headers, inline formula bar (`fx`), offline formula evaluation, sorting, row/column/sheet editing, and PDF/CSV export.
+  * **Create from Scratch:** Start new blank PDF, DOCX, or XLSX documents directly from the home screen.
 * **🛡️ 100% Offline & Private:** Zero internet permission (`android.permission.INTERNET` is not included in the manifest). No data ever leaves your device.
 * **🚫 Ad-Free & Tracker-Free:** Free forever, no ads, no telemetry, no analytics.
 * **⚡ Native & Lightweight:** Built with Kotlin and Jetpack Compose (Material 3).
@@ -30,13 +31,14 @@
 
 ## Türkçe
 
-**IntactFolio**, **PDF**, **Word (`.docx`)** ve **Excel (`.xlsx`)** belgelerini sayfa düzenini ve dosya yapısını bozmadan görüntülemenizi ve düzenlemenizi sağlayan, gizlilik odaklı ve açık kaynaklı bir Android uygulamasıdır.
+**IntactFolio**, **PDF**, **DOCX** ve **XLSX** belgelerini sayfa düzenini ve dosya yapısını bozmadan görüntülemenizi, oluşturmanızı ve düzenlemenizi sağlayan, gizlilik odaklı ve açık kaynaklı bir Android uygulamasıdır.
 
 ### ✨ Öne Çıkan Özellikler
 * **📐 Düzeni ve Yapıyı Koruyan Düzenleme:**
-  * **PDF:** Sayfa kayması yaşamadan metin bloklarını düzenleyin, taşıyın, ekleyin, gizleyin ve yeni sayfa ekleyin.
-  * **Word (`.docx`):** Bilgisayardaki gibi sayfa sayfa Baskı Düzeni görünümüyle paragrafları, tablo hücrelerini ve sayfaları yapıyı koruyarak düzenleyin.
-  * **Excel (`.xlsx`):** Sabit satır/sütun başlıklarıyla çoklu çalışma sayfası görüntüleyin; hücreleri, formülleri, satırları ve sütunları düzenleyin.
+  * **PDF:** Sayfa kayması yaşamadan metin bloklarını düzenleyin, taşıyın, ekleyin, arka plan rengiyle uyumlu gizleyin ve sayfa ekleyin/silin.
+  * **DOCX:** Bilgisayardaki gibi sayfa sayfa Baskı Düzeni görünümüyle paragrafları, tablo hücrelerini, biçimlendirmeyi ve sayfaları yapıyı koruyarak düzenleyin; PDF olarak dışa aktarın.
+  * **XLSX:** Sabit satır/sütun başlıkları, satır içi `fx` formül çubuğu, çevrimdışı formül hesaplama, sıralama ve satır/sütun/sayfa düzenleme; PDF/CSV olarak dışa aktarın.
+  * **Sıfırdan Belge Oluşturma:** Ana ekrandan doğrudan yeni boş PDF, DOCX veya XLSX belgesi başlatın.
 * **🛡️ %100 Çevrimdışı ve Güvenli:** İnternet izni (`INTERNET` izni) manifestoda dahi yer almaz. Hiçbir veri cihazınızın dışına çıkmaz.
 * **🚫 Reklamsız ve Takipsiz:** Tamamen ücretsiz, reklamsız ve telemetrisiz.
 * **⚡ Yerel ve Hafif:** Modern Kotlin ve Jetpack Compose ile geliştirilmiştir.

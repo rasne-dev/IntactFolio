@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,6 +173,7 @@ fun PdfViewerScreen(
     val context = LocalContext.current
     val loadState by viewModel.loadState.collectAsState()
     val documentType by viewModel.documentType.collectAsState()
+    val documentSessionId by viewModel.documentSessionId.collectAsState()
     val viewerMode by viewModel.viewerMode.collectAsState()
     val currentPage by viewModel.currentPage.collectAsState()
     val totalPages by viewModel.totalPages.collectAsState()
@@ -198,6 +200,7 @@ fun PdfViewerScreen(
     val searchMatches by viewModel.searchMatches.collectAsState()
     val activeSearchIndex by viewModel.activeSearchIndex.collectAsState()
     val activeSearchMatch by viewModel.activeSearchMatch.collectAsState()
+    val pendingIncomingUri by viewModel.pendingIncomingUri.collectAsState()
 
     if (showOnboarding && loadState is PdfLoadState.Idle) {
         OnboardingScreen(onFinish = onCompleteOnboarding)
@@ -226,7 +229,14 @@ fun PdfViewerScreen(
         }
     }
 
+    LaunchedEffect(pendingIncomingUri) {
+        val incoming = pendingIncomingUri ?: return@LaunchedEffect
+        viewModel.clearPendingIncomingUri()
+        requestLeave { viewModel.openFromUri(incoming) }
+    }
+
     BackHandler(enabled = loadState !is PdfLoadState.Idle) {
+        if (isSaving) return@BackHandler
         if (isSearchOpen) {
             viewModel.closeSearch()
         } else {
@@ -311,7 +321,10 @@ fun PdfViewerScreen(
             TopAppBar(
                 navigationIcon = {
                     if (loadState is PdfLoadState.Success) {
-                        IconButton(onClick = { requestLeave { viewModel.closeDocument() } }) {
+                        IconButton(
+                            onClick = { requestLeave { viewModel.closeDocument() } },
+                            enabled = !isSaving
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cd_close_document))
                         }
                     }
@@ -377,7 +390,7 @@ fun PdfViewerScreen(
                         AnimatedVisibility(visible = canUndo) {
                             IconButton(
                                 onClick = { viewModel.undoLastEdit() },
-                                enabled = !isEditing && !isPageLoading,
+                                enabled = !isEditing && !isPageLoading && !isSaving,
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = stringResource(R.string.cd_undo))
@@ -386,7 +399,7 @@ fun PdfViewerScreen(
 
                         FilledTonalButton(
                             onClick = { viewModel.toggleViewerMode() },
-                            enabled = !isEditing,
+                            enabled = !isEditing && !isSaving,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = if (viewerMode == ViewerMode.EDIT) {
                                 ButtonDefaults.filledTonalButtonColors(
@@ -776,11 +789,11 @@ fun PdfViewerScreen(
             )
         },
         floatingActionButton = {
-            if (loadState is PdfLoadState.Success && viewerMode == ViewerMode.EDIT) {
+            if (loadState is PdfLoadState.Success && viewerMode == ViewerMode.EDIT && !isSaving) {
                 when (documentType) {
                     DocumentType.PDF -> {
                         ExtendedFloatingActionButton(
-                            onClick = { showAddTextDialog = true },
+                            onClick = { if (!isEditing && !isSaving) showAddTextDialog = true },
                             icon = { Icon(Icons.Default.Add, contentDescription = null) },
                             text = { Text(stringResource(R.string.fab_add_text)) },
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -789,7 +802,7 @@ fun PdfViewerScreen(
                     }
                     DocumentType.DOCX -> {
                         ExtendedFloatingActionButton(
-                            onClick = { showAddWordParagraphDialog = true },
+                            onClick = { if (!isEditing && !isSaving) showAddWordParagraphDialog = true },
                             icon = { Icon(Icons.Default.Add, contentDescription = null) },
                             text = { Text(stringResource(R.string.fab_add_paragraph)) },
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -961,6 +974,7 @@ fun PdfViewerScreen(
                 is PdfLoadState.Idle -> {
                     WelcomeHomeScreen(
                         onOpenFile = { filePicker.launch(DocumentType.supportedMimeTypes) },
+                        onCreateBlank = { docType -> viewModel.createBlankDocument(docType) },
                         onOpenPrivacyPolicy = openPrivacyPolicy
                     )
                 }
@@ -993,25 +1007,30 @@ fun PdfViewerScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
                             OutlinedButton(
                                 onClick = { viewModel.closeDocument() },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 Text(
                                     text = stringResource(R.string.btn_go_home),
                                     maxLines = 1,
-                                    softWrap = false
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Button(
                                 onClick = { filePicker.launch(DocumentType.supportedMimeTypes) },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 Text(
                                     text = stringResource(R.string.btn_open_different),
                                     maxLines = 1,
-                                    softWrap = false
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1066,7 +1085,7 @@ fun PdfViewerScreen(
                                     IconButton(
                                         onClick = { viewModel.prevSearchMatch() },
                                         enabled = searchMatches.isNotEmpty(),
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.KeyboardArrowUp,
@@ -1076,7 +1095,7 @@ fun PdfViewerScreen(
                                     IconButton(
                                         onClick = { viewModel.nextSearchMatch() },
                                         enabled = searchMatches.isNotEmpty(),
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.KeyboardArrowDown,
@@ -1085,7 +1104,7 @@ fun PdfViewerScreen(
                                     }
                                     IconButton(
                                         onClick = { viewModel.closeSearch() },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
@@ -1153,6 +1172,7 @@ fun PdfViewerScreen(
                                 DocumentType.PDF -> {
                                     if (totalPages > 0) {
                                         PdfDocumentScrollView(
+                                            documentSessionId = documentSessionId,
                                             totalPages = totalPages,
                                             pageBitmaps = pageBitmaps,
                                             pageBlocksMap = pageBlocksMap,
@@ -1167,7 +1187,7 @@ fun PdfViewerScreen(
                                                 viewModel.onPdfVisiblePageChanged(pageIndex)
                                             },
                                             onBlockClick = { block ->
-                                                if (!isEditing) viewModel.selectBlock(block)
+                                                if (!isEditing && !isSaving) viewModel.selectBlock(block)
                                             },
                                             onBlockMoved = { block, newNormX, newNormY ->
                                                 viewModel.moveTextBlock(block, newNormX, newNormY)
@@ -1178,9 +1198,10 @@ fun PdfViewerScreen(
                                 DocumentType.DOCX -> {
                                     wordDocument?.let { doc ->
                                         WordDocumentView(
+                                            documentSessionId = documentSessionId,
                                             document = doc,
                                             viewerMode = viewerMode,
-                                            isEditing = isEditing,
+                                            isEditing = isEditing || isSaving,
                                             scrollToPageRequest = wordScrollRequest,
                                             highlightedElementId = activeSearchMatch?.itemId,
                                             onVisiblePageChanged = { viewModel.onWordVisiblePageChanged(it) },
@@ -1208,10 +1229,11 @@ fun PdfViewerScreen(
                                 DocumentType.XLSX -> {
                                     excelWorkbook?.let { workbook ->
                                         ExcelWorkbookView(
+                                            documentSessionId = documentSessionId,
                                             workbook = workbook,
                                             activeSheetIndex = activeSheetIndex,
                                             viewerMode = viewerMode,
-                                            isEditing = isEditing,
+                                            isEditing = isEditing || isSaving,
                                             highlightedCell = activeSearchMatch
                                                 ?.takeIf { it.sheetIndex == activeSheetIndex }
                                                 ?.let { it.row to it.col },
@@ -1247,7 +1269,13 @@ fun PdfViewerScreen(
             if (isSaving) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Card(
@@ -1411,12 +1439,18 @@ fun PdfViewerScreen(
             onDismissRequest = { showGoToPageDialog = false },
             title = { Text(stringResource(R.string.dialog_goto_page_title)) },
             text = {
+                val showError = pageInput.isNotEmpty() && !isValidPage
                 OutlinedTextField(
                     value = pageInput,
                     onValueChange = { pageInput = it.filter(Char::isDigit).take(6) },
                     label = { Text(stringResource(R.string.dialog_goto_page_label, totalPages)) },
                     singleLine = true,
-                    isError = pageInput.isNotEmpty() && !isValidPage,
+                    isError = showError,
+                    supportingText = if (showError) {
+                        { Text(stringResource(R.string.dialog_goto_page_error, totalPages)) }
+                    } else {
+                        null
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { goToPage() }),
                     modifier = Modifier.focusRequester(focusRequester)
@@ -1536,6 +1570,11 @@ fun PdfViewerScreen(
                         selectedColorRgb = colorRgb,
                         onColorChange = { colorRgb = it }
                     )
+                    Text(
+                        text = stringResource(R.string.label_heading_style),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1556,6 +1595,11 @@ fun PdfViewerScreen(
                             )
                         }
                     }
+                    Text(
+                        text = stringResource(R.string.label_alignment),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1634,7 +1678,7 @@ fun PdfViewerScreen(
                             .heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(textBlocks) { block ->
+                        items(textBlocks, key = { it.id }) { block ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1677,6 +1721,7 @@ fun PdfViewerScreen(
 @Composable
 private fun WelcomeHomeScreen(
     onOpenFile: () -> Unit,
+    onCreateBlank: (DocumentType) -> Unit,
     onOpenPrivacyPolicy: () -> Unit
 ) {
     Box(
@@ -1754,11 +1799,59 @@ private fun WelcomeHomeScreen(
                 Text(
                     text = stringResource(R.string.home_pick_document),
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = stringResource(R.string.home_create_new_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCreateBlank(DocumentType.PDF) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.PostAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_pdf), maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onCreateBlank(DocumentType.DOCX) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_word), maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onCreateBlank(DocumentType.XLSX) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.GridOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_excel), maxLines = 1, softWrap = false)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
 
             Card(
                 shape = RoundedCornerShape(14.dp),

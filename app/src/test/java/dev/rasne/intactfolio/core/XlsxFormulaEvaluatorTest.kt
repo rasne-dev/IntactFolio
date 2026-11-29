@@ -72,4 +72,36 @@ class XlsxFormulaEvaluatorTest {
         assertEquals("#CYCLE!", evaluated[3 to 0]?.value)
         assertEquals("#CYCLE!", evaluated[3 to 1]?.value)
     }
+
+    @Test
+    fun evaluateSheet_handlesHugeSparseRangeWithoutFreezing() {
+        val sheet = mapOf(
+            cell(1, 0, "10"),
+            cell(2, 0, "20"),
+            cell(50, 0, "30"),
+            cell(1, 1, "", "SUM(A1:A1048576)"),
+            cell(2, 1, "", "AVERAGE(A1:A100000)"),
+            cell(1, 26, "", "SUM(A1:A100000)")
+        )
+
+        val evaluated = XlsxFormulaEvaluator.evaluateSheet(sheet)
+        assertEquals("60", evaluated[1 to 1]?.value)
+        assertEquals("20", evaluated[2 to 1]?.value)
+        assertEquals("60", evaluated[1 to 26]?.value)
+    }
+
+    @Test
+    fun evaluateSheet_preservesCachedValueForUnsupportedFormulaAndRejectsTrailingGarbage() {
+        val sheet = mapOf(
+            cell(1, 0, "10"),
+            cell(2, 0, "1500", "VLOOKUP(A1,B1:C10,2,FALSE)"),
+            cell(3, 0, "", "UNKNOWNFUNC(1)"),
+            cell(4, 0, "", "1 + 2 foo")
+        )
+
+        val evaluated = XlsxFormulaEvaluator.evaluateSheet(sheet)
+        assertEquals("1500", evaluated[2 to 0]?.value)
+        assertEquals("#NAME?", evaluated[3 to 0]?.value)
+        assertEquals("#ERR!", evaluated[4 to 0]?.value)
+    }
 }

@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">IntactFolio</string>
 
     <!-- Onboarding -->
@@ -8,8 +8,8 @@
     <string name="onboarding_badge_free" formatted="false">100% Free • Ad-Free • Offline</string>
     <string name="onboarding_slide1_title">Free, Ad-Free &amp; Private</string>
     <string name="onboarding_slide1_desc" formatted="false">IntactFolio works 100% offline with zero internet permission. No ads, no accounts, and no data ever leaves your device.</string>
-    <string name="onboarding_slide2_title">PDF, Word &amp; Excel in One App</string>
-    <string name="onboarding_slide2_desc">View PDFs, read Word (.docx) documents page by page like on desktop, and browse multi-sheet Excel (.xlsx) workbooks.</string>
+    <string name="onboarding_slide2_title">PDF, DOCX &amp; XLSX in One App</string>
+    <string name="onboarding_slide2_desc">View PDFs, read DOCX documents page by page like on desktop, and browse multi-sheet XLSX spreadsheets.</string>
     <string name="onboarding_slide3_title">Edit Without Breaking Layout</string>
     <string name="onboarding_slide3_desc">Edit text, paragraphs, tables, and spreadsheet cells with multi-step undo, then save in the original format.</string>
 
@@ -28,8 +28,8 @@
 
     <!-- Document types -->
     <string name="doc_type_pdf">PDF</string>
-    <string name="doc_type_word">Word</string>
-    <string name="doc_type_excel">Excel</string>
+    <string name="doc_type_word">DOCX</string>
+    <string name="doc_type_excel">XLSX</string>
 
     <!-- TopBar & Navigation -->
     <string name="cd_close_document">Close Document</string>
@@ -40,8 +40,8 @@
     <string name="cd_next_page">Next Page</string>
     <string name="mode_edit_badge">Edit Mode • %1$s</string>
     <string name="page_indicator">Page %1$d / %2$d</string>
-    <string name="word_page_indicator">Word • Page %1$d / %2$d</string>
-    <string name="excel_sheet_indicator">Excel • %1$s</string>
+    <string name="word_page_indicator">DOCX • Page %1$d / %2$d</string>
+    <string name="excel_sheet_indicator">XLSX • %1$s</string>
     <string name="sheet_fallback_name">Sheet %1$d</string>
     <string name="mode_read">Read</string>
     <string name="mode_edit">Edit</string>
@@ -74,13 +74,18 @@
     <string name="sheet_counter">Sheet %1$d / %2$d</string>
 
     <!-- Home Screen -->
-    <string name="home_subtitle">View and edit PDF, Word (.docx), and Excel (.xlsx) documents without breaking page layout.</string>
+    <string name="home_subtitle">View and edit PDF, DOCX, and XLSX documents without breaking page layout.</string>
     <string name="home_badge" formatted="false">Free • Ad-Free • 100% Offline</string>
-    <string name="home_pick_document">Choose Document (PDF, Word, Excel)</string>
-    <string name="home_feature_offline">Open PDF, Word (.docx), and Excel (.xlsx) files offline</string>
+    <string name="home_pick_document">Choose Document (PDF, DOCX, XLSX)</string>
+    <string name="home_create_new_title">Or create a blank document</string>
+    <string name="home_feature_offline">Open PDF, DOCX, and XLSX files offline</string>
     <string name="home_feature_edit">Tap text blocks, paragraphs, or cells in Edit mode</string>
     <string name="home_feature_save">Save or share changes in the original format</string>
     <string name="home_show_intro">View Intro</string>
+    <string name="new_pdf_title">New PDF</string>
+    <string name="new_docx_title">New DOCX</string>
+    <string name="new_xlsx_title">New XLSX</string>
+    <string name="err_create_blank">Could not create document: %1$s</string>
 
     <!-- Loading / Saving / Error / Banners -->
     <string name="loading_document">Processing Document…</string>
@@ -100,6 +105,7 @@
     <string name="action_discard_continue">Discard &amp; Continue</string>
     <string name="dialog_goto_page_title">Go to Page</string>
     <string name="dialog_goto_page_label">Page number (1–%1$d)</string>
+    <string name="dialog_goto_page_error">Enter a number between 1 and %1$d.</string>
     <string name="action_go">Go</string>
     <string name="dialog_add_paragraph_title">Add New Paragraph</string>
     <string name="dialog_add_paragraph_label">Paragraph text</string>
@@ -116,7 +122,7 @@
     <string name="action_delete">Delete</string>
     <string name="action_apply">Apply</string>
     <string name="dialog_delete_text_title">Delete text?</string>
-    <string name="dialog_delete_text_body">The text is covered with a white box on the page; this action can be undone.\n\nNote: Text is visually hidden rather than permanently removed from the PDF stream. Keep this in mind before sharing sensitive documents.</string>
+    <string name="dialog_delete_text_body">The text is covered with the sampled page background color; this action can be undone.\n\nNote: Text is visually hidden rather than permanently removed from the PDF stream. Keep this in mind before sharing sensitive documents.</string>
 
     <!-- AddTextDialog -->
     <string name="dialog_add_text_title">Add New Text</string>
@@ -151,6 +157,11 @@
     <string name="style_italic">Italic</string>
     <string name="style_underline">Underline</string>
     <string name="label_text_color">Color</string>
+    <string name="color_black">Black</string>
+    <string name="color_blue">Blue</string>
+    <string name="color_red">Red</string>
+    <string name="color_green">Green</string>
+    <string name="color_gray">Gray</string>
     <string name="label_alignment">Alignment</string>
     <string name="label_heading_style">Heading Level</string>
     <string name="style_normal">Normal</string>
@@ -174,7 +185,7 @@
     <!-- PDF Page Delete & Word Table -->
     <string name="menu_delete_page">Delete Current Page</string>
     <string name="dialog_delete_page_title">Delete current page?</string>
-    <string name="dialog_delete_page_body">Page %1$d will be removed from the document. You can undo this action.</string>
+    <string name="dialog_delete_page_body" tools:ignore="PluralsCandidate">Page %1$d will be removed from the document. You can undo this action.</string>
     <string name="status_page_deleted">Page deleted</string>
     <string name="err_delete_page_failed">Failed to delete page: %1$s</string>
     <string name="menu_add_table">Add Table (3×3)</string>
@@ -220,15 +231,9 @@
     <string name="excel_row_add_below">Insert Row Below</string>
 
     <!-- ViewModel Status & Errors -->
-    <string name="sample_pdf_title">Sample PDF Document</string>
-    <string name="sample_docx_title">Sample Word Document</string>
-    <string name="sample_xlsx_title">Sample Excel Workbook</string>
-    <string name="err_sample_pdf">Could not create sample PDF: %1$s</string>
-    <string name="err_sample_docx">Could not create sample Word document: %1$s</string>
-    <string name="err_sample_xlsx">Could not create sample Excel workbook: %1$s</string>
     <string name="err_file_unreadable">Could not read the file. Please try another file.</string>
     <string name="err_file_empty">File is empty. Please choose a valid document.</string>
-    <string name="err_unsupported_format">Unsupported file format. Only PDF, Word (.docx), and Excel (.xlsx) files are supported.</string>
+    <string name="err_unsupported_format">Unsupported file format. Only PDF, DOCX, and XLSX files are supported.</string>
     <string name="err_password_protected">This document is password-protected. Password-protected files are not supported yet.</string>
     <string name="err_file_not_found">File not found or permission denied.</string>
     <string name="err_file_corrupt">Could not read the document. The file may be corrupted or unsupported.</string>
@@ -249,13 +254,13 @@
     <string name="status_element_deleted">Element deleted</string>
     <string name="status_paragraph_added">New paragraph added</string>
     <string name="status_table_cell_updated">Table cell updated</string>
-    <string name="err_word_edit">Word edit failed: %1$s</string>
+    <string name="err_word_edit">DOCX edit failed: %1$s</string>
     <string name="status_cell_updated">Cell updated</string>
     <string name="status_row_added">Row added</string>
     <string name="status_row_deleted">Row deleted</string>
     <string name="status_col_added">Column added</string>
     <string name="status_col_deleted">Column deleted</string>
-    <string name="err_excel_edit">Excel edit failed: %1$s</string>
+    <string name="err_excel_edit">XLSX edit failed: %1$s</string>
     <string name="status_undone">Undone</string>
     <string name="err_undo_failed">Undo failed: %1$s</string>
     <string name="status_operation_in_progress">An operation is in progress, please wait.</string>

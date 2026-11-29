@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">IntactFolio</string>
 
     <!-- Onboarding -->
@@ -8,8 +8,8 @@
     <string name="onboarding_badge_free" formatted="false">%100 Ücretsiz • Reklamsız • Çevrimdışı</string>
     <string name="onboarding_slide1_title">Ücretsiz, Reklamsız ve Güvenli</string>
     <string name="onboarding_slide1_desc" formatted="false">IntactFolio internet izni olmadan %100 çevrimdışı çalışır. Reklam yok, hesap zorunluluğu yok; hiçbir veriniz cihazınızdan çıkmaz.</string>
-    <string name="onboarding_slide2_title">PDF, Word ve Excel Tek Yerde</string>
-    <string name="onboarding_slide2_desc">PDF dosyalarını açın, Word (.docx) belgelerini bilgisayardaki gibi sayfa sayfa okuyun, çoklu Excel (.xlsx) tablolarında gezinin.</string>
+    <string name="onboarding_slide2_title">PDF, DOCX ve XLSX Tek Yerde</string>
+    <string name="onboarding_slide2_desc" tools:ignore="Typos">PDF dosyalarını açın, DOCX belgelerini bilgisayardaki gibi sayfa sayfa okuyun, çoklu XLSX tablolarında gezinin.</string>
     <string name="onboarding_slide3_title">Düzeni Bozmadan Düzenleyin</string>
     <string name="onboarding_slide3_desc">Metinleri, paragrafları, tabloları ve hücreleri geri alma desteğiyle düzenleyip orijinal formatında kaydedin.</string>
 
@@ -28,8 +28,8 @@
 
     <!-- Document types -->
     <string name="doc_type_pdf">PDF</string>
-    <string name="doc_type_word">Word</string>
-    <string name="doc_type_excel">Excel</string>
+    <string name="doc_type_word">DOCX</string>
+    <string name="doc_type_excel">XLSX</string>
 
     <!-- TopBar & Navigation -->
     <string name="cd_close_document">Belgeyi Kapat</string>
@@ -40,8 +40,8 @@
     <string name="cd_next_page">Sonraki Sayfa</string>
     <string name="mode_edit_badge">Düzenleme Modu • %1$s</string>
     <string name="page_indicator">Sayfa %1$d / %2$d</string>
-    <string name="word_page_indicator">Word • Sayfa %1$d / %2$d</string>
-    <string name="excel_sheet_indicator">Excel • %1$s</string>
+    <string name="word_page_indicator">DOCX • Sayfa %1$d / %2$d</string>
+    <string name="excel_sheet_indicator">XLSX • %1$s</string>
     <string name="sheet_fallback_name">Sayfa %1$d</string>
     <string name="mode_read">Oku</string>
     <string name="mode_edit">Düzenle</string>
@@ -74,13 +74,18 @@
     <string name="sheet_counter">Sayfa %1$d / %2$d</string>
 
     <!-- Home Screen -->
-    <string name="home_subtitle">PDF, Word (.docx) ve Excel (.xlsx) belgelerini sayfa düzenini bozmadan görüntüleyin ve düzenleyin.</string>
+    <string name="home_subtitle">PDF, DOCX ve XLSX belgelerini sayfa düzenini bozmadan görüntüleyin ve düzenleyin.</string>
     <string name="home_badge" formatted="false">Ücretsiz • Reklamsız • %100 Çevrimdışı</string>
-    <string name="home_pick_document">Belge Seç (PDF, Word, Excel)</string>
-    <string name="home_feature_offline">PDF, Word (.docx) ve Excel (.xlsx) dosyalarını çevrimdışı açın</string>
+    <string name="home_pick_document">Belge Seç (PDF, DOCX, XLSX)</string>
+    <string name="home_create_new_title">Veya boş bir belge oluşturun</string>
+    <string name="home_feature_offline">PDF, DOCX ve XLSX dosyalarını çevrimdışı açın</string>
     <string name="home_feature_edit">Düzenleme modunda metinlere, paragraflara veya hücrelere dokunun</string>
     <string name="home_feature_save">Değişiklikleri orijinal formatında kaydedin veya paylaşın</string>
     <string name="home_show_intro">Tanıtımı Gör</string>
+    <string name="new_pdf_title">Yeni PDF</string>
+    <string name="new_docx_title">Yeni DOCX</string>
+    <string name="new_xlsx_title">Yeni XLSX</string>
+    <string name="err_create_blank">Belge oluşturulamadı: %1$s</string>
 
     <!-- Loading / Saving / Error / Banners -->
     <string name="loading_document">Belge İşleniyor…</string>
@@ -100,6 +105,7 @@
     <string name="action_discard_continue">Kaydetmeden Devam Et</string>
     <string name="dialog_goto_page_title">Sayfaya Git</string>
     <string name="dialog_goto_page_label">Sayfa numarası (1–%1$d)</string>
+    <string name="dialog_goto_page_error">1 ile %1$d arasında bir sayı girin.</string>
     <string name="action_go">Git</string>
     <string name="dialog_add_paragraph_title">Yeni Paragraf Ekle</string>
     <string name="dialog_add_paragraph_label">Paragraf metni</string>
@@ -116,7 +122,7 @@
     <string name="action_delete">Sil</string>
     <string name="action_apply">Uygula</string>
     <string name="dialog_delete_text_title">Metin silinsin mi?</string>
-    <string name="dialog_delete_text_body">Metin sayfada beyaz bir kutuyla kapatılır; bu işlem geri alınabilir.\n\nNot: Metin PDF dosyasının içinden tamamen silinmez, yalnızca görünmez hale getirilir. Gizli bilgi içeren bir belgeyi paylaşmadan önce bunu göz önünde bulundurun.</string>
+    <string name="dialog_delete_text_body">Metin sayfada örneklenen arka plan rengiyle kapatılır; bu işlem geri alınabilir.\n\nNot: Metin PDF dosyasının içinden tamamen silinmez, yalnızca görünmez hale getirilir. Gizli bilgi içeren bir belgeyi paylaşmadan önce bunu göz önünde bulundurun.</string>
 
     <!-- AddTextDialog -->
     <string name="dialog_add_text_title">Yeni Metin Ekle</string>
@@ -151,6 +157,11 @@
     <string name="style_italic">İtalik</string>
     <string name="style_underline">Altı Çizili</string>
     <string name="label_text_color">Renk</string>
+    <string name="color_black">Siyah</string>
+    <string name="color_blue">Mavi</string>
+    <string name="color_red">Kırmızı</string>
+    <string name="color_green">Yeşil</string>
+    <string name="color_gray">Gri</string>
     <string name="label_alignment">Hizalama</string>
     <string name="label_heading_style">Başlık Stili</string>
     <string name="style_normal">Normal</string>
@@ -220,15 +231,9 @@
     <string name="excel_row_add_below">Alta Satır Ekle</string>
 
     <!-- ViewModel Status & Errors -->
-    <string name="sample_pdf_title">Örnek PDF Belgesi</string>
-    <string name="sample_docx_title">Örnek Word Belgesi</string>
-    <string name="sample_xlsx_title">Örnek Excel Tablosu</string>
-    <string name="err_sample_pdf">Örnek PDF oluşturulamadı: %1$s</string>
-    <string name="err_sample_docx">Örnek Word belgesi oluşturulamadı: %1$s</string>
-    <string name="err_sample_xlsx">Örnek Excel tablosu oluşturulamadı: %1$s</string>
     <string name="err_file_unreadable">Dosya okunamadı. Lütfen farklı bir dosya deneyin.</string>
     <string name="err_file_empty">Dosya boş. Lütfen geçerli bir belge seçin.</string>
-    <string name="err_unsupported_format">Desteklenmeyen dosya formatı. Yalnızca PDF, Word (.docx) ve Excel (.xlsx) dosyaları desteklenir.</string>
+    <string name="err_unsupported_format">Desteklenmeyen dosya formatı. Yalnızca PDF, DOCX ve XLSX dosyaları desteklenir.</string>
     <string name="err_password_protected">Bu belge parola korumalı. Parola korumalı belgeler şu an desteklenmiyor.</string>
     <string name="err_file_not_found">Dosya bulunamadı ya da erişim izni verilmedi.</string>
     <string name="err_file_corrupt">Belge okunamadı. Dosya bozuk veya desteklenmeyen bir yapıda olabilir.</string>
@@ -249,13 +254,13 @@
     <string name="status_element_deleted">Öğe silindi</string>
     <string name="status_paragraph_added">Yeni paragraf eklendi</string>
     <string name="status_table_cell_updated">Tablo hücresi güncellendi</string>
-    <string name="err_word_edit">Word düzenleme hatası: %1$s</string>
+    <string name="err_word_edit">DOCX düzenleme hatası: %1$s</string>
     <string name="status_cell_updated">Hücre güncellendi</string>
     <string name="status_row_added">Satır eklendi</string>
     <string name="status_row_deleted">Satır silindi</string>
     <string name="status_col_added">Sütun eklendi</string>
     <string name="status_col_deleted">Sütun silindi</string>
-    <string name="err_excel_edit">Excel düzenleme hatası: %1$s</string>
+    <string name="err_excel_edit">XLSX düzenleme hatası: %1$s</string>
     <string name="status_undone">Geri alındı</string>
     <string name="err_undo_failed">Geri alma hatası: %1$s</string>
     <string name="status_operation_in_progress">Bir işlem sürüyor, lütfen bekleyin.</string>

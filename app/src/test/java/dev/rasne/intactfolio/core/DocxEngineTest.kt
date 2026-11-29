@@ -271,6 +271,72 @@ class DocxEngineTest {
         assertEquals("Başlık 1", tables.last().rows[0].cells[0].text)
     }
 
+    @Test
+    fun updateParagraph_preservesInlinePageBreak() {
+        val file = tempFolder.newFile("inline_break.docx")
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+            </Types>
+        """.trimIndent()
+        val rels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+            </Relationships>
+        """.trimIndent()
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:p><w:r><w:t>Birinci sayfa</w:t></w:r></w:p>
+                    <w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>İkinci sayfa</w:t></w:r></w:p>
+                    <w:sectPr/>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(file)).use { zos ->
+            fun put(name: String, text: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(text.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            put("[Content_Types].xml", contentTypes)
+            put("_rels/.rels", rels)
+            put("word/document.xml", docXml)
+        }
+
+        val initial = engine.parse(file)
+        assertEquals(2, initial.pages.size)
+        val secondPara = initial.elements.filterIsInstance<WordElement.WordParagraph>()[1]
+        assertTrue(secondPara.startsNewPage)
+
+        val updated = engine.updateParagraph(file, secondPara.bodyIndex, "İkinci sayfa düzenlendi").getOrThrow()
+        assertEquals(2, updated.pages.size)
+        val editedSecond = updated.elements.filterIsInstance<WordElement.WordParagraph>()[1]
+        assertEquals("İkinci sayfa düzenlendi", editedSecond.text)
+        assertTrue(editedSecond.startsNewPage)
+    }
+
+    @Test
+    fun createBlankDocx_isValidEditableSinglePageDocument() {
+        val file = tempFolder.newFile("blank.docx")
+        engine.createBlankDocx(file)
+
+        val parsed = engine.parse(file)
+        assertEquals(1, parsed.pages.size)
+
+        val updated = engine.addParagraph(file, "Yeni belge içeriği").getOrThrow()
+        assertTrue(
+            updated.elements.filterIsInstance<WordElement.WordParagraph>()
+                .any { it.text == "Yeni belge içeriği" }
+        )
+    }
+
     private fun createDocxWithExtraEntry(target: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>

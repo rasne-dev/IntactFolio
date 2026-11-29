@@ -168,6 +168,19 @@ class XlsxEngineTest {
         assertTrue(csvText.contains("Toplam,2650,Aylık"))
     }
 
+    @Test
+    fun createBlankXlsx_isValidEditableSingleSheetWorkbook() {
+        val file = tempFolder.newFile("blank.xlsx")
+        engine.createBlankXlsx(file, sheetName = "Tablo 1")
+
+        val parsed = engine.parse(file)
+        assertEquals(1, parsed.sheets.size)
+        assertEquals("Tablo 1", parsed.sheets[0].name)
+
+        val updated = engine.updateCell(file, sheetIndex = 0, row = 1, col = 0, newValue = "Merhaba").getOrThrow()
+        assertEquals("Merhaba", updated.sheets[0].cells[1 to 0]?.value)
+    }
+
     private fun createXlsxWithSharedStringsAndExtra(target: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>

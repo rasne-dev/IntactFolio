@@ -2,6 +2,7 @@ package dev.rasne.intactfolio.core
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import java.util.Locale
 
 enum class AppThemeMode {
@@ -52,8 +53,13 @@ object AppPreferences {
 
     fun wrapContext(base: Context): Context {
         val language = getLanguage(base)
-        val tag = language.tag ?: return base
-        val locale = Locale.forLanguageTag(tag)
+        val tag = language.tag
+        val locale = if (tag != null) {
+            Locale.forLanguageTag(tag)
+        } else {
+            val sysLocales = Resources.getSystem().configuration.locales
+            if (!sysLocales.isEmpty) sysLocales[0] else Locale.getDefault()
+        }
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration)
         config.setLocale(locale)

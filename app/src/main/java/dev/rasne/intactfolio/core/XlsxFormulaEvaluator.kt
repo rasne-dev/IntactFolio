@@ -23,6 +23,12 @@ object XlsxFormulaEvaluator {
         for ((coord, cell) in cells) {
             val formula = cell.formula ?: continue
             val result = evaluateCell(coord, formula, cells, mutableSetOf(), cache)
+            val hasValidCachedValue = cell.value.isNotBlank() &&
+                !cell.value.startsWith("=") &&
+                !cell.value.startsWith("#")
+            if (result == "#NAME?" && hasValidCachedValue) {
+                continue
+            }
             val formatted = formatResult(result)
             val isNumeric = result is Double && !result.isNaN() && !result.isInfinite()
             mutable[coord] = cell.copy(value = formatted, isNumeric = isNumeric)
@@ -38,7 +44,7 @@ object XlsxFormulaEvaluator {
         val raw = formula.trim().removePrefix("=").trim()
         if (raw.isEmpty()) return ""
         return try {
-            Parser(raw, cells, visiting, mutableMapOf()).parseExpression()
+            Parser(raw, cells, visiting, mutableMapOf()).parseFullExpression()
         } catch (e: FormulaErrorException) {
             e.code
         } catch (_: Exception) {
@@ -57,7 +63,7 @@ object XlsxFormulaEvaluator {
         if (!visiting.add(coord)) return "#CYCLE!"
         return try {
             val raw = formula.trim().removePrefix("=").trim()
-            val result = Parser(raw, cells, visiting, cache).parseExpression()
+            val result = Parser(raw, cells, visiting, cache).parseFullExpression()
             cache[coord] = result
             result
         } catch (e: FormulaErrorException) {
@@ -75,7 +81,7 @@ object XlsxFormulaEvaluator {
         is Double -> {
             if (value.isNaN() || value.isInfinite()) {
                 "#ERR!"
-            } else {
+            } else if (abs(value) < 1e15) {
                 val longVal = value.toLong()
                 if (abs(value - longVal.toDouble()) < 1e-9) {
                     longVal.toString()
@@ -84,6 +90,8 @@ object XlsxFormulaEvaluator {
                         .trimEnd('0')
                         .trimEnd('.')
                 }
+            } else {
+                String.format(Locale.US, "%.4E", value)
             }
         }
         else -> value.toString()
@@ -96,6 +104,13 @@ object XlsxFormulaEvaluator {
         private val cache: MutableMap<Pair<Int, Int>, Any?>
     ) {
         private var pos = 0
+
+        fun parseFullExpression(): Any? {
+            val result = parseExpression()
+            skipWhitespace()
+            if (pos < input.length) throw FormulaErrorException("#ERR!")
+            return result
+        }
 
         fun parseExpression(): Any? = parseComparison()
 
@@ -339,7 +354,7 @@ object XlsxFormulaEvaluator {
 
         private fun evalSubExpr(expr: String): Any? {
             if (expr.isEmpty()) return ""
-            return Parser(expr, cells, visiting, cache).parseExpression()
+            return Parser(expr, cells, visiting, cache).parseFullExpression()
         }
 
         private fun collectNumericArgs(argSlices: List<String>): List<Double> {
@@ -356,10 +371,12 @@ object XlsxFormulaEvaluator {
                         val rMax = maxOf(startCoord.first, endCoord.first)
                         val cMin = minOf(startCoord.second, endCoord.second)
                         val cMax = maxOf(startCoord.second, endCoord.second)
-                        for (r in rMin..rMax) {
-                            for (c in cMin..cMax) {
-                                resolveRangeNumeric(r to c)?.let { numbers.add(it) }
-                            }
+                        // Seyrek harita üzerinde yalnızca dolu hücreleri gez; A1:A1048576 gibi tam sütun aralıklarında donmayı önler.
+                        val matchingCoords = cells.keys
+                            .filter { (r, c) -> r in rMin..rMax && c in cMin..cMax }
+                            .sortedWith(compareBy({ it.first }, { it.second }))
+                        for (coord in matchingCoords) {
+                            resolveRangeNumeric(coord)?.let { numbers.add(it) }
                         }
                         continue
                     }

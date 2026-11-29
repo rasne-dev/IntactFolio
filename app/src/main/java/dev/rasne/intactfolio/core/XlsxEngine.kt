@@ -443,6 +443,63 @@ class XlsxEngine {
         parse(file)
     }
 
+    fun createBlankXlsx(targetFile: File, sheetName: String = "Sayfa 1") {
+        val safeName = sheetName.trim().ifEmpty { "Sayfa 1" }
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+            </Types>
+        """.trimIndent()
+
+        val rootRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+            </Relationships>
+        """.trimIndent()
+
+        val workbookXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                <sheets>
+                    <sheet name="$safeName" sheetId="1" r:id="rId1"/>
+                </sheets>
+            </workbook>
+        """.trimIndent()
+
+        val workbookRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+            </Relationships>
+        """.trimIndent()
+
+        val sheet1Xml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <dimension ref="A1:A1"/>
+                <sheetData/>
+            </worksheet>
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(targetFile)).use { zos ->
+            writeZipEntry(zos, "[Content_Types].xml", contentTypes.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, "_rels/.rels", rootRels.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, WORKBOOK_ENTRY, workbookXml.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, WORKBOOK_RELS_ENTRY, workbookRels.toByteArray(Charsets.UTF_8))
+            writeZipEntry(zos, "xl/worksheets/sheet1.xml", sheet1Xml.toByteArray(Charsets.UTF_8))
+        }
+    }
+
     fun createSampleXlsx(targetFile: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
