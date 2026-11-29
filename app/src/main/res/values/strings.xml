@@ -55,11 +55,14 @@
     <string name="menu_add_row_end">Add Row at End</string>
     <string name="menu_add_col_end">Add Column at End</string>
     <string name="menu_save_device">Save to Device</string>
+    <string name="menu_print">Print / Save as PDF</string>
     <string name="menu_share">Share</string>
     <string name="menu_privacy_policy">Privacy Policy</string>
     <string name="share_chooser_title">Share Document</string>
     <string name="error_share_start">Could not start sharing.</string>
     <string name="error_share_missing">No file found to share.</string>
+    <string name="error_print_start">Could not start printing.</string>
+    <string name="error_print_missing">No document available to print.</string>
     <string name="error_browser_open">Could not open browser.</string>
 
     <!-- FAB & BottomBar -->

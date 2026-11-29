@@ -6,7 +6,7 @@ IntactFolio is a 100% offline, ad-free, privacy-first Android document viewer an
 
 ## Tech Stack
 - **Language / UI:** Kotlin, Jetpack Compose (Material 3, `compose-bom:2024.09.00`)
-- **Android SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`, Java 17
+- **Android SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`, Java 17
 - **PDF Engine:** `com.tom-roush:pdfbox-android:2.0.27.0` + Android `PdfRenderer`
 - **Word / Excel Engines:** Pure Kotlin OOXML (`java.util.zip` + `javax.xml` DOM), zero extra runtime dependencies
 

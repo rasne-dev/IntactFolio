@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PostAdd
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
@@ -120,6 +121,7 @@ import androidx.core.content.FileProvider
 import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.core.AppLanguage
 import dev.rasne.intactfolio.core.AppThemeMode
+import dev.rasne.intactfolio.core.DocumentPrintHelper
 import dev.rasne.intactfolio.model.DocumentType
 import dev.rasne.intactfolio.model.PdfLoadState
 import dev.rasne.intactfolio.model.ViewerMode
@@ -459,6 +461,62 @@ fun PdfViewerScreen(
                                     onClick = {
                                         menuExpanded = false
                                         saveFileLauncher.launch(documentType.mimeType to viewModel.suggestedFileName())
+                                    },
+                                    enabled = !isEditing && !isSaving
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_print)) },
+                                    leadingIcon = { Icon(Icons.Default.Print, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        val jobTitle = (loadState as? PdfLoadState.Success)?.title
+                                            ?: context.getString(R.string.app_name)
+                                        try {
+                                            when (documentType) {
+                                                DocumentType.PDF -> {
+                                                    val pdfFile = viewModel.getWorkingFileForSharing()
+                                                    if (pdfFile != null && pdfFile.exists()) {
+                                                        DocumentPrintHelper.printPdf(context, pdfFile, jobTitle, totalPages)
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(R.string.error_print_missing),
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                                DocumentType.DOCX -> {
+                                                    val doc = wordDocument
+                                                    if (doc != null) {
+                                                        DocumentPrintHelper.printWord(context, doc, jobTitle)
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(R.string.error_print_missing),
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                                DocumentType.XLSX -> {
+                                                    val wb = excelWorkbook
+                                                    if (wb != null) {
+                                                        DocumentPrintHelper.printExcel(context, wb, activeSheetIndex, jobTitle)
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            context.getString(R.string.error_print_missing),
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        } catch (_: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.error_print_start),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     },
                                     enabled = !isEditing && !isSaving
                                 )

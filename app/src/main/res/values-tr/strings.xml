@@ -55,11 +55,14 @@
     <string name="menu_add_row_end">Sona Satır Ekle</string>
     <string name="menu_add_col_end">Sona Sütun Ekle</string>
     <string name="menu_save_device">Cihaza Kaydet</string>
+    <string name="menu_print">Yazdır / PDF Kaydet</string>
     <string name="menu_share">Paylaş</string>
     <string name="menu_privacy_policy">Gizlilik Politikası</string>
     <string name="share_chooser_title">Belge Paylaş</string>
     <string name="error_share_start">Paylaşım başlatılamadı.</string>
     <string name="error_share_missing">Paylaşılacak dosya bulunamadı.</string>
+    <string name="error_print_start">Yazdırma başlatılamadı.</string>
+    <string name="error_print_missing">Yazdırılacak belge bulunamadı.</string>
     <string name="error_browser_open">Tarayıcı açılamadı.</string>
 
     <!-- FAB & BottomBar -->
