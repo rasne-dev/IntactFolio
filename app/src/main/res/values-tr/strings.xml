@@ -5,9 +5,9 @@
     <string name="onboarding_skip">Atla</string>
     <string name="onboarding_next">İleri</string>
     <string name="onboarding_start">Başla</string>
-    <string name="onboarding_badge_free">%100 Ücretsiz • Reklamsız • Çevrimdışı</string>
+    <string name="onboarding_badge_free" formatted="false">%100 Ücretsiz • Reklamsız • Çevrimdışı</string>
     <string name="onboarding_slide1_title">Ücretsiz, Reklamsız ve Güvenli</string>
-    <string name="onboarding_slide1_desc">IntactFolio internet izni olmadan %100 çevrimdışı çalışır. Reklam yok, hesap zorunluluğu yok; hiçbir veriniz cihazınızdan çıkmaz.</string>
+    <string name="onboarding_slide1_desc" formatted="false">IntactFolio internet izni olmadan %100 çevrimdışı çalışır. Reklam yok, hesap zorunluluğu yok; hiçbir veriniz cihazınızdan çıkmaz.</string>
     <string name="onboarding_slide2_title">PDF, Word ve Excel Tek Yerde</string>
     <string name="onboarding_slide2_desc">PDF dosyalarını açın, Word (.docx) belgelerini bilgisayardaki gibi sayfa sayfa okuyun, çoklu Excel (.xlsx) tablolarında gezinin.</string>
     <string name="onboarding_slide3_title">Düzeni Bozmadan Düzenleyin</string>
@@ -75,9 +75,8 @@
 
     <!-- Home Screen -->
     <string name="home_subtitle">PDF, Word (.docx) ve Excel (.xlsx) belgelerini sayfa düzenini bozmadan görüntüleyin ve düzenleyin.</string>
-    <string name="home_badge">Ücretsiz • Reklamsız • %100 Çevrimdışı</string>
+    <string name="home_badge" formatted="false">Ücretsiz • Reklamsız • %100 Çevrimdışı</string>
     <string name="home_pick_document">Belge Seç (PDF, Word, Excel)</string>
-    <string name="home_try_samples">Örnek belgeleri incele</string>
     <string name="home_feature_offline">PDF, Word (.docx) ve Excel (.xlsx) dosyalarını çevrimdışı açın</string>
     <string name="home_feature_edit">Düzenleme modunda metinlere, paragraflara veya hücrelere dokunun</string>
     <string name="home_feature_save">Değişiklikleri orijinal formatında kaydedin veya paylaşın</string>
@@ -136,7 +135,54 @@
     <string name="guide_page_center">Sayfa Ortası</string>
     <string name="guide_align_left">Sola Hizalı</string>
     <string name="guide_align_center">Metinle Ortalı</string>
+    <string name="guide_align_right">Sağa Hizalı</string>
+    <string name="guide_align_top">Üste Hizalı</string>
+    <string name="guide_align_middle">Dikey Ortalı</string>
+    <string name="guide_align_bottom">Alta Hizalı</string>
+    <string name="guide_margin_left">Sol Marj</string>
+    <string name="guide_margin_right">Sağ Marj</string>
     <string name="guide_horizontal_center">Yatay Orta</string>
+    <string name="guide_equal_spacing">Eşit Boşluk</string>
+
+    <!-- Text Formatting & Style -->
+    <string name="cd_decrease_font_size">Yazı boyutunu küçült</string>
+    <string name="cd_increase_font_size">Yazı boyutunu büyüt</string>
+    <string name="style_bold">Kalın</string>
+    <string name="style_italic">İtalik</string>
+    <string name="style_underline">Altı Çizili</string>
+    <string name="label_text_color">Renk</string>
+    <string name="label_alignment">Hizalama</string>
+    <string name="label_heading_style">Başlık Stili</string>
+    <string name="style_normal">Normal</string>
+    <string name="style_h1">B1</string>
+    <string name="style_h2">B2</string>
+    <string name="style_h3">B3</string>
+    <string name="cd_align_left">Sola Yasla</string>
+    <string name="cd_align_center">Ortala</string>
+    <string name="cd_align_right">Sağa Yasla</string>
+    <string name="cd_align_justify">İki Yana Yasla</string>
+
+    <!-- Search -->
+    <string name="cd_search_doc">Belgede Ara</string>
+    <string name="search_placeholder">Metin ara…</string>
+    <string name="search_counter">%1$d / %2$d</string>
+    <string name="search_no_results">Sonuç yok</string>
+    <string name="cd_prev_match">Önceki Eşleşme</string>
+    <string name="cd_next_match">Sonraki Eşleşme</string>
+    <string name="cd_close_search">Aramayı Kapat</string>
+
+    <!-- PDF Page Delete & Word Table -->
+    <string name="menu_delete_page">Mevcut Sayfayı Sil</string>
+    <string name="dialog_delete_page_title">Sayfa silinsin mi?</string>
+    <string name="dialog_delete_page_body">%1$d. sayfa belgeden silinecek. Bu işlemi geri alabilirsiniz.</string>
+    <string name="status_page_deleted">Sayfa silindi</string>
+    <string name="err_delete_page_failed">Sayfa silme hatası: %1$s</string>
+    <string name="menu_add_table">Tablo Ekle (3×3)</string>
+    <string name="status_table_added">Tablo eklendi</string>
+    <string name="menu_export_pdf">PDF Olarak Kaydet</string>
+    <string name="menu_export_csv">CSV Olarak Kaydet</string>
+    <string name="status_exported_pdf">PDF olarak başarıyla kaydedildi!</string>
+    <string name="status_exported_csv">CSV olarak başarıyla kaydedildi!</string>
 
     <!-- WordDocumentView -->
     <string name="word_empty_page_edit">(Boş sayfa — alttan yeni paragraf ekleyebilirsiniz)</string>
@@ -161,6 +207,17 @@
     <string name="btn_add_col">Sütun Ekle</string>
     <string name="btn_delete_col">Sütun Sil</string>
     <string name="action_clear">Temizle</string>
+    <string name="excel_fx_placeholder">Değer veya formül (=SUM(A1:A5))</string>
+    <string name="cd_add_sheet">Sayfa Ekle</string>
+    <string name="menu_add_sheet">Yeni Çalışma Sayfası Ekle</string>
+    <string name="status_sheet_added">Yeni sayfa eklendi</string>
+    <string name="status_sheet_sorted">Sütun sıralandı</string>
+    <string name="excel_col_add_left">Sola Sütun Ekle</string>
+    <string name="excel_col_add_right">Sağa Sütun Ekle</string>
+    <string name="excel_sort_asc">A → Z Sırala</string>
+    <string name="excel_sort_desc">Z → A Sırala</string>
+    <string name="excel_row_add_above">Üste Satır Ekle</string>
+    <string name="excel_row_add_below">Alta Satır Ekle</string>
 
     <!-- ViewModel Status & Errors -->
     <string name="sample_pdf_title">Örnek PDF Belgesi</string>

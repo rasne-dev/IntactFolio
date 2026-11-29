@@ -46,6 +46,27 @@ class PdfEngine(private val context: Context) {
         }
     }
 
+    suspend fun getPageAspectRatios(): Map<Int, Float> = withContext(Dispatchers.IO) {
+        rendererMutex.withLock {
+            val renderer = nativeRenderer ?: return@withContext emptyMap()
+            val ratios = HashMap<Int, Float>(renderer.pageCount)
+            for (index in 0 until renderer.pageCount) {
+                val page = renderer.openPage(index)
+                try {
+                    val ratio = if (page.height > 0 && page.width > 0) {
+                        page.width.toFloat() / page.height.toFloat()
+                    } else {
+                        595.3f / 841.9f
+                    }
+                    ratios[index] = ratio
+                } finally {
+                    page.close()
+                }
+            }
+            return@withContext ratios
+        }
+    }
+
     private fun openRendererHandles(file: File) {
         closeRendererHandles()
         pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -114,14 +135,40 @@ class PdfEngine(private val context: Context) {
         }
     }
 
-    private fun resolveFont(doc: PDDocument): Pair<PDFont, Boolean> {
-        val candidateFontPaths = listOf(
-            "/system/fonts/Roboto-Regular.ttf",
-            "/system/fonts/RobotoStatic-Regular.ttf",
-            "/system/fonts/NotoSans-Regular.ttf",
-            "/system/fonts/NotoSansTurkish-Regular.ttf",
-            "/system/fonts/DroidSans.ttf"
-        )
+    private fun resolveFont(
+        doc: PDDocument,
+        isBold: Boolean = false,
+        isItalic: Boolean = false
+    ): Pair<PDFont, Boolean> {
+        val candidateFontPaths = when {
+            isBold && isItalic -> listOf(
+                "/system/fonts/Roboto-BoldItalic.ttf",
+                "/system/fonts/RobotoStatic-BoldItalic.ttf",
+                "/system/fonts/NotoSans-BoldItalic.ttf",
+                "/system/fonts/Roboto-Bold.ttf",
+                "/system/fonts/Roboto-Regular.ttf"
+            )
+            isBold -> listOf(
+                "/system/fonts/Roboto-Bold.ttf",
+                "/system/fonts/RobotoStatic-Bold.ttf",
+                "/system/fonts/NotoSans-Bold.ttf",
+                "/system/fonts/DroidSans-Bold.ttf",
+                "/system/fonts/Roboto-Regular.ttf"
+            )
+            isItalic -> listOf(
+                "/system/fonts/Roboto-Italic.ttf",
+                "/system/fonts/RobotoStatic-Italic.ttf",
+                "/system/fonts/NotoSans-Italic.ttf",
+                "/system/fonts/Roboto-Regular.ttf"
+            )
+            else -> listOf(
+                "/system/fonts/Roboto-Regular.ttf",
+                "/system/fonts/RobotoStatic-Regular.ttf",
+                "/system/fonts/NotoSans-Regular.ttf",
+                "/system/fonts/NotoSansTurkish-Regular.ttf",
+                "/system/fonts/DroidSans.ttf"
+            )
+        }
 
         for (path in candidateFontPaths) {
             val f = File(path)
@@ -133,7 +180,45 @@ class PdfEngine(private val context: Context) {
             }
         }
 
-        return Pair(PDType1Font.HELVETICA, false)
+        val fallback = when {
+            isBold && isItalic -> PDType1Font.HELVETICA_BOLD_OBLIQUE
+            isBold -> PDType1Font.HELVETICA_BOLD
+            isItalic -> PDType1Font.HELVETICA_OBLIQUE
+            else -> PDType1Font.HELVETICA
+        }
+        return Pair(fallback, false)
+    }
+
+    private fun setTextColor(contentStream: PDPageContentStream, colorRgb: Int) {
+        val r = ((colorRgb shr 16) and 0xFF) / 255f
+        val g = ((colorRgb shr 8) and 0xFF) / 255f
+        val b = (colorRgb and 0xFF) / 255f
+        contentStream.setNonStrokingColor(r, g, b)
+    }
+
+    private fun setStrokeColor(contentStream: PDPageContentStream, colorRgb: Int) {
+        val r = ((colorRgb shr 16) and 0xFF) / 255f
+        val g = ((colorRgb shr 8) and 0xFF) / 255f
+        val b = (colorRgb and 0xFF) / 255f
+        contentStream.setStrokingColor(r, g, b)
+    }
+
+    private fun drawUnderlineIfNeeded(
+        contentStream: PDPageContentStream,
+        x: Float,
+        baselineY: Float,
+        textWidth: Float,
+        fontSize: Float,
+        colorRgb: Int,
+        isUnderline: Boolean
+    ) {
+        if (!isUnderline || textWidth <= 0f) return
+        val underlineY = baselineY - maxOf(1.5f, fontSize * 0.12f)
+        setStrokeColor(contentStream, colorRgb)
+        contentStream.setLineWidth(maxOf(0.75f, fontSize * 0.06f))
+        contentStream.moveTo(x, underlineY)
+        contentStream.lineTo(x + textWidth, underlineY)
+        contentStream.stroke()
     }
 
     private fun sanitizeForType1(text: String): String {
@@ -235,17 +320,19 @@ class PdfEngine(private val context: Context) {
     suspend fun applyEditLive(
         operation: TextEditOperation,
         targetFile: File
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<PdfTextBlock?> = withContext(Dispatchers.IO) {
         rendererMutex.withLock {
             try {
                 closeRendererHandles()
 
+                var updatedBlock: PdfTextBlock? = null
                 PDDocument.load(targetFile).use { doc ->
-                    val (font, isUnicodeFont) = resolveFont(doc)
+                    val (font, isUnicodeFont) = resolveFont(doc, operation.isBold, operation.isItalic)
                     val pageIdx = operation.targetBlock.pageIndex
 
                     if (pageIdx in 0 until doc.numberOfPages) {
                         val page = doc.getPage(pageIdx)
+                        val pageWidth = displayWidthOf(page)
                         val pageHeight = displayHeightOf(page)
 
                         val contentStream = PDPageContentStream(
@@ -262,9 +349,9 @@ class PdfEngine(private val context: Context) {
                         val boxHeight = bounds.height()
                         val boxWidth = bounds.width()
 
-                        // Generous padding around the bounding box to ensure zero text traces remain
+                        // Generous padding around the bounding box to ensure zero text traces or underlines remain
                         val padX = maxOf(4f, operation.targetBlock.fontSize * 0.12f)
-                        val padY = maxOf(3f, operation.targetBlock.fontSize * 0.10f)
+                        val padY = maxOf(3f, operation.targetBlock.fontSize * 0.16f)
 
                         contentStream.setNonStrokingColor(1f, 1f, 1f)
                         contentStream.addRect(
@@ -279,7 +366,8 @@ class PdfEngine(private val context: Context) {
                         if (!operation.isRemoved && operation.newText.isNotBlank()) {
                             val cleanedNewText = normalizeControlChars(operation.newText)
                             var textToWrite = if (isUnicodeFont) cleanedNewText else sanitizeForType1(cleanedNewText)
-                            var targetFontSize = operation.targetBlock.fontSize
+                            var targetFontSize = operation.fontSizeOverride?.takeIf { it > 0f }
+                                ?: operation.targetBlock.fontSize
                             if (targetFontSize <= 0f) targetFontSize = 12f
 
                             var textWidth = try {
@@ -293,28 +381,75 @@ class PdfEngine(private val context: Context) {
                                 }
                             }
 
-                            if (textWidth > boxWidth && boxWidth > 1f) {
+                            if (operation.horizontalAlign == null &&
+                                operation.fontSizeOverride == null &&
+                                textWidth > boxWidth &&
+                                boxWidth > 1f
+                            ) {
                                 val ratio = (boxWidth / textWidth).coerceIn(0.4f, 1f)
                                 targetFontSize *= ratio
+                                textWidth = try {
+                                    font.getStringWidth(textToWrite) / 1000f * targetFontSize
+                                } catch (_: Exception) {
+                                    boxWidth
+                                }
                             }
 
-                            val targetY = if (operation.targetBlock.baselineY > 0f) {
-                                pageHeight - operation.targetBlock.baselineY
-                            } else {
-                                pdfY + (boxHeight * 0.15f)
+                            val targetX = when (operation.horizontalAlign?.lowercase()) {
+                                "left" -> (pageWidth * 0.08f).coerceIn(0f, (pageWidth - textWidth).coerceAtLeast(0f))
+                                "center" -> ((pageWidth - textWidth) / 2f).coerceIn(0f, (pageWidth - textWidth).coerceAtLeast(0f))
+                                "right" -> (pageWidth * 0.92f - textWidth).coerceIn(0f, (pageWidth - textWidth).coerceAtLeast(0f))
+                                else -> bounds.left
                             }
+
+                            val baselineFromTop = if (operation.targetBlock.baselineY > 0f) {
+                                operation.targetBlock.baselineY
+                            } else {
+                                bounds.bottom - (boxHeight * 0.15f)
+                            }
+                            val targetY = pageHeight - baselineFromTop
 
                             contentStream.beginText()
                             contentStream.setFont(font, targetFontSize)
-                            contentStream.setNonStrokingColor(0f, 0f, 0f)
-                            contentStream.newLineAtOffset(bounds.left, targetY)
+                            setTextColor(contentStream, operation.colorRgb)
+                            contentStream.newLineAtOffset(targetX, targetY)
                             try {
                                 contentStream.showText(textToWrite)
                             } catch (e: Exception) {
-                                // If showText fails, try sanitized version
                                 contentStream.showText(sanitizeForType1(textToWrite))
                             }
                             contentStream.endText()
+
+                            drawUnderlineIfNeeded(
+                                contentStream = contentStream,
+                                x = targetX,
+                                baselineY = targetY,
+                                textWidth = textWidth,
+                                fontSize = targetFontSize,
+                                colorRgb = operation.colorRgb,
+                                isUnderline = operation.isUnderline
+                            )
+
+                            val topPdf = minOf(bounds.top, baselineFromTop - targetFontSize * 1.15f)
+                            val bottomPdf = maxOf(bounds.bottom, baselineFromTop + targetFontSize * 0.35f)
+                            val newPdfBounds = RectF(targetX, topPdf, targetX + textWidth, bottomPdf)
+                            val newNormBounds = RectF(
+                                (newPdfBounds.left / pageWidth).coerceIn(0f, 1f),
+                                (newPdfBounds.top / pageHeight).coerceIn(0f, 1f),
+                                (newPdfBounds.right / pageWidth).coerceIn(0f, 1f),
+                                (newPdfBounds.bottom / pageHeight).coerceIn(0f, 1f)
+                            )
+                            updatedBlock = operation.targetBlock.copy(
+                                text = textToWrite,
+                                normalizedBounds = newNormBounds,
+                                pdfBounds = newPdfBounds,
+                                fontSize = targetFontSize,
+                                baselineY = baselineFromTop,
+                                isBold = operation.isBold,
+                                isItalic = operation.isItalic,
+                                colorRgb = operation.colorRgb,
+                                isUnderline = operation.isUnderline
+                            )
                         }
 
                         contentStream.close()
@@ -325,7 +460,7 @@ class PdfEngine(private val context: Context) {
 
                 currentFile = targetFile
                 openRendererHandles(targetFile)
-                return@withContext Result.success(Unit)
+                return@withContext Result.success(updatedBlock)
             } catch (e: Exception) {
                 try {
                     currentFile?.let { openRendererHandles(it) }
@@ -341,7 +476,12 @@ class PdfEngine(private val context: Context) {
         text: String,
         normX: Float,
         normY: Float,
-        fontSize: Float
+        fontSize: Float,
+        isBold: Boolean = false,
+        isItalic: Boolean = false,
+        colorRgb: Int = 0x000000,
+        isUnderline: Boolean = false,
+        horizontalAlign: String? = null
     ): Result<PdfTextBlock> = withContext(Dispatchers.IO) {
         rendererMutex.withLock {
             try {
@@ -349,7 +489,7 @@ class PdfEngine(private val context: Context) {
 
                 var newBlock: PdfTextBlock? = null
                 PDDocument.load(targetFile).use { doc ->
-                    val (font, isUnicodeFont) = resolveFont(doc)
+                    val (font, isUnicodeFont) = resolveFont(doc, isBold, isItalic)
                     if (pageIndex in 0 until doc.numberOfPages) {
                         val page = doc.getPage(pageIndex)
                         val pageWidth = displayWidthOf(page)
@@ -379,12 +519,20 @@ class PdfEngine(private val context: Context) {
                             }
                         }
 
-                        val x = normX * pageWidth
+                        val normWidth = (textWidth / pageWidth).coerceIn(0f, 1f)
+                        val resolvedNormX = when (horizontalAlign?.lowercase()) {
+                            "left" -> 0.08f.coerceIn(0f, (1f - normWidth).coerceAtLeast(0f))
+                            "center" -> ((1f - normWidth) / 2f).coerceIn(0f, 1f)
+                            "right" -> (0.92f - normWidth).coerceIn(0f, (1f - normWidth).coerceAtLeast(0f))
+                            else -> normX.coerceIn(0f, 1f)
+                        }
+
+                        val x = resolvedNormX * pageWidth
                         val y = pageHeight - (normY * pageHeight)
 
                         contentStream.beginText()
                         contentStream.setFont(font, targetFontSize)
-                        contentStream.setNonStrokingColor(0f, 0f, 0f)
+                        setTextColor(contentStream, colorRgb)
                         contentStream.newLineAtOffset(x, y)
                         try {
                             contentStream.showText(textToWrite)
@@ -392,16 +540,25 @@ class PdfEngine(private val context: Context) {
                             contentStream.showText(sanitizeForType1(textToWrite))
                         }
                         contentStream.endText()
+
+                        drawUnderlineIfNeeded(
+                            contentStream = contentStream,
+                            x = x,
+                            baselineY = y,
+                            textWidth = textWidth,
+                            fontSize = targetFontSize,
+                            colorRgb = colorRgb,
+                            isUnderline = isUnderline
+                        )
                         contentStream.close()
 
                         val topOfChar = normY - (targetFontSize * 1.15f / pageHeight)
                         val bottomOfChar = normY + (targetFontSize * 0.35f / pageHeight)
-                        val normWidth = textWidth / pageWidth
 
                         val normRect = RectF(
-                            normX.coerceIn(0f, 1f),
+                            resolvedNormX.coerceIn(0f, 1f),
                             topOfChar.coerceIn(0f, 1f),
-                            (normX + normWidth).coerceIn(0f, 1f),
+                            (resolvedNormX + normWidth).coerceIn(0f, 1f),
                             bottomOfChar.coerceIn(0f, 1f)
                         )
                         val pdfRect = RectF(
@@ -418,7 +575,11 @@ class PdfEngine(private val context: Context) {
                             normalizedBounds = normRect,
                             pdfBounds = pdfRect,
                             fontSize = targetFontSize,
-                            baselineY = normY * pageHeight
+                            baselineY = normY * pageHeight,
+                            isBold = isBold,
+                            isItalic = isItalic,
+                            colorRgb = colorRgb,
+                            isUnderline = isUnderline
                         )
                     }
 
@@ -449,7 +610,7 @@ class PdfEngine(private val context: Context) {
 
                 var updatedBlock: PdfTextBlock? = null
                 PDDocument.load(targetFile).use { doc ->
-                    val (font, isUnicodeFont) = resolveFont(doc)
+                    val (font, isUnicodeFont) = resolveFont(doc, block.isBold, block.isItalic)
                     val pageIdx = block.pageIndex
 
                     if (pageIdx in 0 until doc.numberOfPages) {
@@ -473,7 +634,7 @@ class PdfEngine(private val context: Context) {
                         val boxWidth = bounds.width()
 
                         val padX = maxOf(4f, block.fontSize * 0.12f)
-                        val padY = maxOf(3f, block.fontSize * 0.10f)
+                        val padY = maxOf(3f, block.fontSize * 0.16f)
 
                         contentStream.setNonStrokingColor(1f, 1f, 1f)
                         contentStream.addRect(
@@ -506,7 +667,7 @@ class PdfEngine(private val context: Context) {
 
                         contentStream.beginText()
                         contentStream.setFont(font, targetFontSize)
-                        contentStream.setNonStrokingColor(0f, 0f, 0f)
+                        setTextColor(contentStream, block.colorRgb)
                         contentStream.newLineAtOffset(newX, newY)
                         try {
                             contentStream.showText(textToWrite)
@@ -514,6 +675,15 @@ class PdfEngine(private val context: Context) {
                             contentStream.showText(sanitizeForType1(textToWrite))
                         }
                         contentStream.endText()
+                        drawUnderlineIfNeeded(
+                            contentStream = contentStream,
+                            x = newX,
+                            baselineY = newY,
+                            textWidth = textWidth,
+                            fontSize = targetFontSize,
+                            colorRgb = block.colorRgb,
+                            isUnderline = block.isUnderline
+                        )
                         contentStream.close()
 
                         val topOfChar = newNormY
@@ -621,6 +791,36 @@ class PdfEngine(private val context: Context) {
                     doc.numberOfPages
                 }
 
+                currentFile = targetFile
+                openRendererHandles(targetFile)
+                return@withContext Result.success(newCount)
+            } catch (e: Exception) {
+                try {
+                    currentFile?.let { openRendererHandles(it) }
+                } catch (_: Exception) {}
+                return@withContext Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun deletePage(
+        targetFile: File,
+        pageIndex: Int
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        rendererMutex.withLock {
+            try {
+                closeRendererHandles()
+                val newCount = PDDocument.load(targetFile).use { doc ->
+                    if (doc.numberOfPages <= 1) {
+                        throw IllegalStateException("Son sayfa silinemez.")
+                    }
+                    if (pageIndex !in 0 until doc.numberOfPages) {
+                        throw IllegalArgumentException("Geçersiz sayfa indeksi: $pageIndex")
+                    }
+                    doc.removePage(pageIndex)
+                    saveAtomically(doc, targetFile)
+                    doc.numberOfPages
+                }
                 currentFile = targetFile
                 openRendererHandles(targetFile)
                 return@withContext Result.success(newCount)

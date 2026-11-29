@@ -15,13 +15,14 @@ IntactFolio is a 100% offline, ad-free, privacy-first Android document viewer an
   - `PdfModels.kt`: `PdfTextBlock`, `TextEditOperation`, `PdfLoadState`, `ViewerMode`, `AlignmentGuide`
   - `DocumentModels.kt`: `DocumentType`, `WordElement` (`WordParagraph`, `WordTable`), `WordPageSetup`, `WordPage`, `WordDocumentData`, `ExcelCell`, `ExcelSheet`, `ExcelWorkbookData`
 - `app/src/main/java/dev/rasne/intactfolio/core/`
-  - `PdfEngine.kt`, `PdfTextLocator.kt`, `PageGeometry.kt`: PDF rendering, text block extraction, and live PDF editing
+  - `PdfEngine.kt`, `PdfTextLocator.kt`, `PageGeometry.kt`, `AlignmentSnapEngine.kt`: PDF rendering, text block extraction, smart alignment/spacing guides, and live PDF editing
   - `DocxEngine.kt`: `.docx` parsing, Print Layout pagination, and structure-preserving XML mutation
-  - `XlsxEngine.kt`: `.xlsx` parsing and structure-preserving sheet XML mutation (cells, formulas, shared strings, rows, columns)
+  - `XlsxEngine.kt`, `XlsxFormulaEvaluator.kt`: `.xlsx` parsing, offline formula evaluation, sorting, and structure-preserving sheet XML mutation
+  - `DocumentPrintHelper.kt`: Vector-text printing and direct PDF/CSV export
 - `app/src/main/java/dev/rasne/intactfolio/ui/`
-  - `PdfViewModel.kt`: Unified document state, 3-tier type detection, undo snapshots, SAF save/share
-  - `PdfViewerScreen.kt`: Unified Compose scaffold, home screen, and document-type switcher
-  - `components/`: `PdfPageView.kt`, `TextEditDialog.kt`, `AddTextDialog.kt`, `WordDocumentView.kt`, `ExcelWorkbookView.kt`
+  - `PdfViewModel.kt`: Unified document state, 3-tier type detection, in-document search, undo snapshots, SAF save/export/share
+  - `PdfViewerScreen.kt`: Unified Compose scaffold, home screen, search bar, and document-type switcher
+  - `components/`: `PdfPageView.kt`, `TextEditDialog.kt`, `AddTextDialog.kt`, `FormattingControls.kt`, `WordDocumentView.kt`, `ExcelWorkbookView.kt`
 
 ## Verification Commands
 - Unit tests & debug APK build:

@@ -44,7 +44,10 @@ sealed interface WordElement {
         val headingLevel: Int = 0,
         val alignment: String? = null,
         val startsNewPage: Boolean = false,
-        val hasPageBreakAfter: Boolean = false
+        val hasPageBreakAfter: Boolean = false,
+        val isItalic: Boolean = false,
+        val isUnderline: Boolean = false,
+        val colorHex: String? = null
     ) : WordElement
 
     data class WordTable(

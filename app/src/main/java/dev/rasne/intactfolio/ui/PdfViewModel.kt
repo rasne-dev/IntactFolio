@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.core.AppPreferences
+import dev.rasne.intactfolio.core.DocumentPrintHelper
 import dev.rasne.intactfolio.core.DocxEngine
 import dev.rasne.intactfolio.core.PdfEngine
 import dev.rasne.intactfolio.core.XlsxEngine
@@ -16,10 +17,14 @@ import dev.rasne.intactfolio.model.DocumentType
 import dev.rasne.intactfolio.model.ExcelWorkbookData
 import dev.rasne.intactfolio.model.PdfLoadState
 import dev.rasne.intactfolio.model.PdfTextBlock
+import dev.rasne.intactfolio.model.SearchMatch
 import dev.rasne.intactfolio.model.TextEditOperation
 import dev.rasne.intactfolio.model.ViewerMode
 import dev.rasne.intactfolio.model.WordDocumentData
+import dev.rasne.intactfolio.model.WordElement
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +49,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val MAX_UNDO_STEPS = 20
         const val MAX_UNDO_BYTES = 256L * 1024L * 1024L
+        const val MAX_CACHED_PAGES = 5
     }
 
     private val engine = PdfEngine(application)
@@ -70,6 +76,33 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _textBlocks = MutableStateFlow<List<PdfTextBlock>>(emptyList())
     val textBlocks: StateFlow<List<PdfTextBlock>> = _textBlocks.asStateFlow()
+
+    private val _pageBitmaps = MutableStateFlow<Map<Int, Bitmap>>(emptyMap())
+    val pageBitmaps: StateFlow<Map<Int, Bitmap>> = _pageBitmaps.asStateFlow()
+
+    private val _pageBlocksMap = MutableStateFlow<Map<Int, List<PdfTextBlock>>>(emptyMap())
+    val pageBlocksMap: StateFlow<Map<Int, List<PdfTextBlock>>> = _pageBlocksMap.asStateFlow()
+
+    private val _pageAspectRatios = MutableStateFlow<Map<Int, Float>>(emptyMap())
+    val pageAspectRatios: StateFlow<Map<Int, Float>> = _pageAspectRatios.asStateFlow()
+
+    private val _pdfScrollRequest = MutableStateFlow<Pair<Int, Long>?>(null)
+    val pdfScrollRequest: StateFlow<Pair<Int, Long>?> = _pdfScrollRequest.asStateFlow()
+
+    private val _isSearchOpen = MutableStateFlow(false)
+    val isSearchOpen: StateFlow<Boolean> = _isSearchOpen.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchMatches = MutableStateFlow<List<SearchMatch>>(emptyList())
+    val searchMatches: StateFlow<List<SearchMatch>> = _searchMatches.asStateFlow()
+
+    private val _activeSearchIndex = MutableStateFlow(-1)
+    val activeSearchIndex: StateFlow<Int> = _activeSearchIndex.asStateFlow()
+
+    private val _activeSearchMatch = MutableStateFlow<SearchMatch?>(null)
+    val activeSearchMatch: StateFlow<SearchMatch?> = _activeSearchMatch.asStateFlow()
 
     private val _selectedBlock = MutableStateFlow<PdfTextBlock?>(null)
     val selectedBlock: StateFlow<PdfTextBlock?> = _selectedBlock.asStateFlow()
@@ -118,8 +151,46 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private var documentTitle: String = ""
     private var documentGeneration = 0L
     private var pageLoadGeneration = 0L
+    private var searchJob: Job? = null
     private val undoHistory = mutableListOf<UndoSnapshot>()
     private val pageBlocksCache = mutableMapOf<Int, MutableList<PdfTextBlock>>()
+    private val renderedPagesCache = LinkedHashMap<Int, Bitmap>(MAX_CACHED_PAGES + 1, 0.75f, true)
+    private val inFlightPages = mutableSetOf<Int>()
+
+    private fun resetSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        _isSearchOpen.value = false
+        _searchQuery.value = ""
+        _searchMatches.value = emptyList()
+        _activeSearchIndex.value = -1
+        _activeSearchMatch.value = null
+    }
+
+    private fun resetPdfCaches() {
+        pageBlocksCache.clear()
+        renderedPagesCache.clear()
+        inFlightPages.clear()
+        _pageBitmap.value = null
+        _textBlocks.value = emptyList()
+        _pageBitmaps.value = emptyMap()
+        _pageBlocksMap.value = emptyMap()
+        _pageAspectRatios.value = emptyMap()
+        _pdfScrollRequest.value = null
+    }
+
+    private fun putRenderedPage(pageIndex: Int, bitmap: Bitmap) {
+        renderedPagesCache[pageIndex] = bitmap
+        while (renderedPagesCache.size > MAX_CACHED_PAGES) {
+            val eldestKey = renderedPagesCache.keys.firstOrNull() ?: break
+            renderedPagesCache.remove(eldestKey)
+        }
+        _pageBitmaps.value = renderedPagesCache.toMap()
+    }
+
+    private fun publishBlocksMap() {
+        _pageBlocksMap.value = pageBlocksCache.mapValues { (_, list) -> list.toList() }
+    }
 
     private fun str(@StringRes id: Int, vararg args: Any): String {
         val localizedContext = AppPreferences.wrapContext(getApplication())
@@ -299,9 +370,14 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 DocumentType.PDF
             } else if (read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
                 ZipFile(file).use { zip ->
+                    val entryNames = mutableSetOf<String>()
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        entryNames.add(entries.nextElement().name.lowercase())
+                    }
                     when {
-                        zip.getEntry("word/document.xml") != null -> DocumentType.DOCX
-                        zip.getEntry("xl/workbook.xml") != null -> DocumentType.XLSX
+                        "word/document.xml" in entryNames -> DocumentType.DOCX
+                        "xl/workbook.xml" in entryNames -> DocumentType.XLSX
                         else -> null
                     }
                 }
@@ -314,7 +390,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun friendlyOpenError(e: Exception): String = when (e) {
-        is SecurityException -> str(R.string.err_password_protected)
+        is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException ->
+            str(R.string.err_password_protected)
+        is SecurityException -> {
+            val msg = (e.message ?: "").lowercase()
+            if (msg.contains("password") || msg.contains("encrypt") || msg.contains("protected")) {
+                str(R.string.err_password_protected)
+            } else {
+                str(R.string.err_file_not_found)
+            }
+        }
         is java.io.FileNotFoundException -> str(R.string.err_file_not_found)
         is java.io.IOException -> str(R.string.err_file_corrupt)
         else -> str(R.string.err_open_generic, e.message ?: "")
@@ -345,12 +430,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         documentTitle = title
 
         engine.close()
-        pageBlocksCache.clear()
         clearUndoHistory()
         resetRevisions()
+        resetSearch()
         _selectedBlock.value = null
-        _pageBitmap.value = null
-        _textBlocks.value = emptyList()
+        resetPdfCaches()
         _wordDocument.value = null
         _wordScrollRequest.value = null
         _excelWorkbook.value = null
@@ -369,12 +453,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     _loadState.value = PdfLoadState.Error(str(R.string.err_pdf_no_pages))
                     return
                 }
+                val ratios = engine.getPageAspectRatios()
+                if (generation != documentGeneration) return
+                _pageAspectRatios.value = ratios
                 _totalPages.value = count
                 _currentPage.value = 0
                 _editCount.value = 0
                 _viewerMode.value = ViewerMode.VIEW
                 _loadState.value = PdfLoadState.Success(count, title, DocumentType.PDF)
-                loadPageData(0, ++pageLoadGeneration, generation)
+                ensurePdfPageLoaded(0)
+                if (count > 1) ensurePdfPageLoaded(1)
             }
             DocumentType.DOCX -> {
                 val docData = withContext(Dispatchers.IO) { docxEngine.parse(workFile) }
@@ -401,29 +489,57 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun loadPageData(pageIndex: Int, requestGeneration: Long, documentGeneration: Long) {
-        _isPageLoading.value = true
-        try {
-            val bitmap = engine.renderPage(pageIndex)
-            val blocks = pageBlocksCache.getOrPut(pageIndex) {
-                engine.extractTextBlocks(pageIndex, workingFile).toMutableList()
-            }
-
-            if (requestGeneration != pageLoadGeneration || documentGeneration != this.documentGeneration || pageIndex != _currentPage.value) {
-                return
-            }
-            _pageBitmap.value = bitmap
-            _textBlocks.value = blocks.toList()
-            _isPageLoading.value = false
-            if (bitmap == null) {
-                postStatus(str(R.string.err_page_oom))
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (requestGeneration == pageLoadGeneration && documentGeneration == this.documentGeneration) {
+    fun ensurePdfPageLoaded(pageIndex: Int) {
+        if (_documentType.value != DocumentType.PDF) return
+        if (pageIndex !in 0 until _totalPages.value) return
+        val cachedBitmap = renderedPagesCache[pageIndex]
+        val cachedBlocks = pageBlocksCache[pageIndex]
+        if (cachedBitmap != null && cachedBlocks != null) {
+            if (pageIndex == _currentPage.value) {
+                _pageBitmap.value = cachedBitmap
+                _textBlocks.value = cachedBlocks.toList()
                 _isPageLoading.value = false
-                postStatus(str(R.string.err_page_load, e.message ?: ""))
+            }
+            return
+        }
+        if (!inFlightPages.add(pageIndex)) return
+
+        val activeDocumentGeneration = documentGeneration
+        val activeWorkFile = workingFile
+        if (pageIndex == _currentPage.value && cachedBitmap == null) {
+            _isPageLoading.value = true
+        }
+        viewModelScope.launch {
+            try {
+                val bitmap = cachedBitmap ?: engine.renderPage(pageIndex)
+                val blocks = cachedBlocks ?: engine.extractTextBlocks(pageIndex, activeWorkFile).toMutableList()
+                if (activeDocumentGeneration != documentGeneration || _documentType.value != DocumentType.PDF) {
+                    return@launch
+                }
+                pageBlocksCache[pageIndex] = blocks
+                publishBlocksMap()
+                if (bitmap != null) {
+                    putRenderedPage(pageIndex, bitmap)
+                } else if (pageIndex == _currentPage.value) {
+                    postStatus(str(R.string.err_page_oom))
+                }
+                if (pageIndex == _currentPage.value) {
+                    _pageBitmap.value = bitmap
+                    _textBlocks.value = blocks.toList()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (activeDocumentGeneration == documentGeneration && pageIndex == _currentPage.value) {
+                    postStatus(str(R.string.err_page_load, e.message ?: ""))
+                }
+            } finally {
+                if (activeDocumentGeneration == documentGeneration) {
+                    inFlightPages.remove(pageIndex)
+                    if (pageIndex == _currentPage.value) {
+                        _isPageLoading.value = false
+                    }
+                }
             }
         }
     }
@@ -434,10 +550,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             DocumentType.PDF -> {
                 _currentPage.value = pageIndex
                 _selectedBlock.value = null
-                val requestGeneration = ++pageLoadGeneration
-                val activeDocumentGeneration = documentGeneration
-                viewModelScope.launch {
-                    loadPageData(pageIndex, requestGeneration, activeDocumentGeneration)
+                _pdfScrollRequest.value = pageIndex to System.nanoTime()
+                _pageBitmap.value = renderedPagesCache[pageIndex]
+                _textBlocks.value = pageBlocksCache[pageIndex]?.toList() ?: emptyList()
+                ensurePdfPageLoaded(pageIndex)
+                if (pageIndex + 1 < _totalPages.value) {
+                    ensurePdfPageLoaded(pageIndex + 1)
                 }
             }
             DocumentType.DOCX -> {
@@ -448,6 +566,24 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onPdfVisiblePageChanged(pageIndex: Int) {
+        if (_documentType.value != DocumentType.PDF) return
+        if (pageIndex !in 0 until _totalPages.value) return
+        if (_currentPage.value != pageIndex) {
+            _currentPage.value = pageIndex
+            _selectedBlock.value = null
+        }
+        _pageBitmap.value = renderedPagesCache[pageIndex]
+        _textBlocks.value = pageBlocksCache[pageIndex]?.toList() ?: emptyList()
+        ensurePdfPageLoaded(pageIndex)
+        if (pageIndex + 1 < _totalPages.value) {
+            ensurePdfPageLoaded(pageIndex + 1)
+        }
+        if (pageIndex - 1 >= 0) {
+            ensurePdfPageLoaded(pageIndex - 1)
+        }
+    }
+
     fun onWordVisiblePageChanged(pageIndex: Int) {
         if (_documentType.value != DocumentType.DOCX) return
         if (pageIndex in 0 until _totalPages.value) {
@@ -455,13 +591,183 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openSearch() {
+        _isSearchOpen.value = true
+    }
+
+    fun closeSearch() {
+        resetSearch()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchMatches.value = emptyList()
+            _activeSearchIndex.value = -1
+            _activeSearchMatch.value = null
+            return
+        }
+
+        val activeGen = documentGeneration
+        val docType = _documentType.value
+        val activeWorkFile = workingFile
+        searchJob = viewModelScope.launch {
+            delay(180)
+            if (activeGen != documentGeneration) return@launch
+
+            val trimmed = query.trim()
+            val matches = when (docType) {
+                DocumentType.PDF -> {
+                    val found = mutableListOf<SearchMatch>()
+                    val total = _totalPages.value
+                    var cacheUpdated = false
+                    for (pageIdx in 0 until total) {
+                        if (activeGen != documentGeneration) return@launch
+                        val blocks = pageBlocksCache[pageIdx] ?: run {
+                            val extracted = engine.extractTextBlocks(pageIdx, activeWorkFile).toMutableList()
+                            if (activeGen == documentGeneration) {
+                                pageBlocksCache[pageIdx] = extracted
+                                cacheUpdated = true
+                            }
+                            extracted
+                        }
+                        for (block in blocks) {
+                            if (block.text.contains(trimmed, ignoreCase = true)) {
+                                found.add(
+                                    SearchMatch(
+                                        pageIndex = pageIdx,
+                                        itemId = block.id,
+                                        preview = block.text
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (cacheUpdated && activeGen == documentGeneration) {
+                        publishBlocksMap()
+                    }
+                    found
+                }
+                DocumentType.DOCX -> {
+                    val found = mutableListOf<SearchMatch>()
+                    val pages = _wordDocument.value?.pages.orEmpty()
+                    pages.forEachIndexed { pageIdx, page ->
+                        page.elements.forEach { el ->
+                            when (el) {
+                                is WordElement.WordParagraph -> {
+                                    if (el.text.contains(trimmed, ignoreCase = true)) {
+                                        found.add(SearchMatch(pageIndex = pageIdx, itemId = el.id, preview = el.text))
+                                    }
+                                }
+                                is WordElement.WordTable -> {
+                                    val matchingCell = el.rows.flatMap { it.cells }
+                                        .firstOrNull { it.text.contains(trimmed, ignoreCase = true) }
+                                    if (matchingCell != null) {
+                                        found.add(
+                                            SearchMatch(
+                                                pageIndex = pageIdx,
+                                                itemId = el.id,
+                                                preview = matchingCell.text
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    found
+                }
+                DocumentType.XLSX -> {
+                    val found = mutableListOf<SearchMatch>()
+                    val sheets = _excelWorkbook.value?.sheets.orEmpty()
+                    sheets.forEach { sheet ->
+                        val sortedCells = sheet.cells.values.sortedWith(compareBy({ it.row }, { it.col }))
+                        for (cell in sortedCells) {
+                            val hit = cell.value.contains(trimmed, ignoreCase = true) ||
+                                (cell.formula?.contains(trimmed, ignoreCase = true) == true)
+                            if (hit) {
+                                found.add(
+                                    SearchMatch(
+                                        pageIndex = sheet.index,
+                                        itemId = "${sheet.index}:${cell.row}:${cell.col}",
+                                        preview = cell.value,
+                                        sheetIndex = sheet.index,
+                                        row = cell.row,
+                                        col = cell.col
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    found
+                }
+            }
+
+            if (activeGen != documentGeneration) return@launch
+            _searchMatches.value = matches
+            if (matches.isNotEmpty()) {
+                _activeSearchIndex.value = 0
+                val first = matches[0]
+                _activeSearchMatch.value = first
+                navigateToMatch(first)
+            } else {
+                _activeSearchIndex.value = -1
+                _activeSearchMatch.value = null
+            }
+        }
+    }
+
+    fun nextSearchMatch() {
+        val list = _searchMatches.value
+        if (list.isEmpty()) return
+        val next = (_activeSearchIndex.value + 1) % list.size
+        _activeSearchIndex.value = next
+        val match = list[next]
+        _activeSearchMatch.value = match
+        navigateToMatch(match)
+    }
+
+    fun prevSearchMatch() {
+        val list = _searchMatches.value
+        if (list.isEmpty()) return
+        val prev = if (_activeSearchIndex.value <= 0) list.lastIndex else _activeSearchIndex.value - 1
+        _activeSearchIndex.value = prev
+        val match = list[prev]
+        _activeSearchMatch.value = match
+        navigateToMatch(match)
+    }
+
+    private fun navigateToMatch(match: SearchMatch) {
+        when (_documentType.value) {
+            DocumentType.PDF, DocumentType.DOCX -> setPage(match.pageIndex)
+            DocumentType.XLSX -> selectExcelSheet(match.sheetIndex)
+        }
+    }
+
     fun selectBlock(block: PdfTextBlock?) {
         _selectedBlock.value = block
     }
 
-    fun applyEdit(block: PdfTextBlock, newText: String, isRemoved: Boolean) {
+    fun applyEdit(
+        block: PdfTextBlock,
+        newText: String,
+        isRemoved: Boolean,
+        isBold: Boolean = block.isBold,
+        isItalic: Boolean = block.isItalic,
+        isUnderline: Boolean = block.isUnderline,
+        colorRgb: Int = block.colorRgb,
+        fontSizeOverride: Float? = null,
+        horizontalAlign: String? = null
+    ) {
         if (_isEditing.value || _isSaving.value) return
-        if (!isRemoved && newText == block.text) {
+        val hasStyleChange = isBold != block.isBold ||
+            isItalic != block.isItalic ||
+            isUnderline != block.isUnderline ||
+            colorRgb != block.colorRgb ||
+            fontSizeOverride != null ||
+            horizontalAlign != null
+        if (!isRemoved && newText == block.text && !hasStyleChange) {
             _selectedBlock.value = null
             return
         }
@@ -485,10 +791,18 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val idx = currentList.indexOfFirst { it.id == block.id }
                 if (idx != -1) {
-                    currentList[idx] = block.copy(text = newText)
+                    currentList[idx] = block.copy(
+                        text = newText,
+                        isBold = isBold,
+                        isItalic = isItalic,
+                        isUnderline = isUnderline,
+                        colorRgb = colorRgb,
+                        fontSize = fontSizeOverride ?: block.fontSize
+                    )
                 }
             }
             pageBlocksCache[pageIndex] = currentList
+            publishBlocksMap()
             if (_currentPage.value == pageIndex) {
                 _textBlocks.value = currentList.toList()
             }
@@ -497,15 +811,38 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             val op = TextEditOperation(
                 targetBlock = block,
                 newText = newText,
-                isRemoved = isRemoved
+                isRemoved = isRemoved,
+                isBold = isBold,
+                isItalic = isItalic,
+                colorRgb = colorRgb,
+                fontSizeOverride = fontSizeOverride,
+                isUnderline = isUnderline,
+                horizontalAlign = horizontalAlign
             )
 
             val result = engine.applyEditLive(op, activeWorkFile)
 
-            result.onSuccess {
+            result.onSuccess { updatedBlock ->
                 if (activeDocumentGeneration != documentGeneration) return@onSuccess
+                if (!isRemoved && updatedBlock != null) {
+                    val activeList = pageBlocksCache[pageIndex] ?: mutableListOf()
+                    val idx = activeList.indexOfFirst { it.id == block.id }
+                    if (idx != -1) {
+                        activeList[idx] = updatedBlock
+                    } else {
+                        activeList.add(updatedBlock)
+                    }
+                    pageBlocksCache[pageIndex] = activeList
+                    publishBlocksMap()
+                    if (_currentPage.value == pageIndex) {
+                        _textBlocks.value = activeList.toList()
+                    }
+                }
                 markModified()
                 val updatedBitmap = engine.renderPage(pageIndex)
+                if (updatedBitmap != null) {
+                    putRenderedPage(pageIndex, updatedBitmap)
+                }
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
@@ -517,6 +854,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
                 pageBlocksCache[pageIndex] = listBeforeEdit.toMutableList()
+                publishBlocksMap()
                 if (_currentPage.value == pageIndex) {
                     _textBlocks.value = listBeforeEdit
                 }
@@ -526,7 +864,17 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addNewText(text: String, fontSize: Float = 14f, normX: Float = 0.25f, normY: Float = 0.5f) {
+    fun addNewText(
+        text: String,
+        fontSize: Float = 14f,
+        normX: Float = 0.25f,
+        normY: Float = 0.5f,
+        isBold: Boolean = false,
+        isItalic: Boolean = false,
+        isUnderline: Boolean = false,
+        colorRgb: Int = 0x000000,
+        horizontalAlign: String? = null
+    ) {
         if (_isEditing.value || _isSaving.value || text.isBlank()) return
         val activeWorkFile = workingFile ?: return
         val pageIndex = _currentPage.value
@@ -546,7 +894,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 text = text.trim(),
                 normX = normX,
                 normY = normY,
-                fontSize = fontSize
+                fontSize = fontSize,
+                isBold = isBold,
+                isItalic = isItalic,
+                colorRgb = colorRgb,
+                isUnderline = isUnderline,
+                horizontalAlign = horizontalAlign
             )
 
             result.onSuccess { newBlock ->
@@ -554,10 +907,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 val currentList = pageBlocksCache[pageIndex] ?: mutableListOf()
                 currentList.add(newBlock)
                 pageBlocksCache[pageIndex] = currentList
-                _textBlocks.value = currentList.toList()
+                publishBlocksMap()
+                if (_currentPage.value == pageIndex) {
+                    _textBlocks.value = currentList.toList()
+                }
                 markModified()
 
                 val updatedBitmap = engine.renderPage(pageIndex)
+                if (updatedBitmap != null) {
+                    putRenderedPage(pageIndex, updatedBitmap)
+                }
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
@@ -600,12 +959,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     currentList[idx] = updatedBlock
                 }
                 pageBlocksCache[pageIndex] = currentList
+                publishBlocksMap()
                 if (_currentPage.value == pageIndex) {
                     _textBlocks.value = currentList.toList()
                 }
                 markModified()
 
                 val updatedBitmap = engine.renderPage(pageIndex)
+                if (updatedBitmap != null) {
+                    putRenderedPage(pageIndex, updatedBitmap)
+                }
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
@@ -641,17 +1004,29 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     if (p <= insertAfter) {
                         newCache[p] = list
                     } else {
-                        newCache[p + 1] = list
+                        newCache[p + 1] = list.map { it.copy(pageIndex = p + 1) }.toMutableList()
                     }
                 }
                 pageBlocksCache.clear()
                 pageBlocksCache.putAll(newCache)
+                publishBlocksMap()
+
+                val shiftedBitmaps = renderedPagesCache.entries.associate { (p, bmp) ->
+                    val shiftedKey = if (p <= insertAfter) p else p + 1
+                    shiftedKey to bmp
+                }
+                renderedPagesCache.clear()
+                renderedPagesCache.putAll(shiftedBitmaps)
+                inFlightPages.clear()
+                _pageBitmaps.value = renderedPagesCache.toMap()
+                _pageAspectRatios.value = engine.getPageAspectRatios()
 
                 val targetPage = (insertAfter + 1).coerceAtMost(newTotalPages - 1)
                 _currentPage.value = targetPage
                 _selectedBlock.value = null
+                _pdfScrollRequest.value = targetPage to System.nanoTime()
                 postStatus(str(R.string.status_page_added), undoable = snapshot != null)
-                loadPageData(targetPage, ++pageLoadGeneration, activeDocumentGeneration)
+                ensurePdfPageLoaded(targetPage)
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
@@ -661,11 +1036,86 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteCurrentPage() {
+        if (_isEditing.value || _isSaving.value || _isPageLoading.value) return
+        if (_totalPages.value <= 1) return
+        val activeWorkFile = workingFile ?: return
+        val activeDocumentGeneration = documentGeneration
+        val targetPage = _currentPage.value
+        _isEditing.value = true
+
+        viewModelScope.launch {
+            val snapshot = pushUndoSnapshot(activeWorkFile)
+            val result = engine.deletePage(activeWorkFile, targetPage)
+
+            result.onSuccess { newTotalPages ->
+                if (activeDocumentGeneration != documentGeneration) return@onSuccess
+                _totalPages.value = newTotalPages
+                markModified()
+
+                val newBlocksCache = mutableMapOf<Int, MutableList<PdfTextBlock>>()
+                pageBlocksCache.forEach { (p, list) ->
+                    when {
+                        p < targetPage -> newBlocksCache[p] = list
+                        p > targetPage -> newBlocksCache[p - 1] = list.map { it.copy(pageIndex = p - 1) }.toMutableList()
+                    }
+                }
+                pageBlocksCache.clear()
+                pageBlocksCache.putAll(newBlocksCache)
+                publishBlocksMap()
+
+                val shiftedBitmaps = renderedPagesCache.entries.mapNotNull { (p, bmp) ->
+                    when {
+                        p < targetPage -> p to bmp
+                        p > targetPage -> (p - 1) to bmp
+                        else -> null
+                    }
+                }.toMap()
+                renderedPagesCache.clear()
+                renderedPagesCache.putAll(shiftedBitmaps)
+                inFlightPages.clear()
+                _pageBitmaps.value = renderedPagesCache.toMap()
+                _pageAspectRatios.value = engine.getPageAspectRatios()
+
+                val nextPage = targetPage.coerceAtMost(newTotalPages - 1).coerceAtLeast(0)
+                _currentPage.value = nextPage
+                _selectedBlock.value = null
+                _pdfScrollRequest.value = nextPage to System.nanoTime()
+                postStatus(str(R.string.status_page_deleted), undoable = snapshot != null)
+                ensurePdfPageLoaded(nextPage)
+            }.onFailure { err ->
+                if (activeDocumentGeneration != documentGeneration) return@onFailure
+                discardSnapshot(snapshot)
+                postStatus(str(R.string.err_delete_page_failed, err.message ?: ""))
+            }
+            _isEditing.value = false
+        }
+    }
+
     // --- Word (.docx) Operations ---
 
-    fun updateWordParagraph(bodyIndex: Int, newText: String) {
+    fun updateWordParagraph(
+        bodyIndex: Int,
+        newText: String,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        alignment: String? = null,
+        headingLevel: Int? = null,
+        colorHex: String? = null
+    ) {
         runWordEdit(R.string.status_paragraph_updated) { file ->
-            docxEngine.updateParagraph(file, bodyIndex, newText)
+            docxEngine.updateParagraph(
+                file = file,
+                bodyIndex = bodyIndex,
+                newText = newText,
+                isBold = isBold,
+                isItalic = isItalic,
+                isUnderline = isUnderline,
+                alignment = alignment,
+                headingLevel = headingLevel,
+                colorHex = colorHex
+            )
         }
     }
 
@@ -675,10 +1125,35 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addWordParagraph(text: String, insertAfterBodyIndex: Int? = null) {
+    fun addWordParagraph(
+        text: String,
+        insertAfterBodyIndex: Int? = null,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        alignment: String? = null,
+        headingLevel: Int? = null,
+        colorHex: String? = null
+    ) {
         if (text.isBlank()) return
         runWordEdit(R.string.status_paragraph_added) { file ->
-            docxEngine.addParagraph(file, text.trim(), insertAfterBodyIndex)
+            docxEngine.addParagraph(
+                file = file,
+                text = text.trim(),
+                insertAfterBodyIndex = insertAfterBodyIndex,
+                isBold = isBold,
+                isItalic = isItalic,
+                isUnderline = isUnderline,
+                alignment = alignment,
+                headingLevel = headingLevel,
+                colorHex = colorHex
+            )
+        }
+    }
+
+    fun addWordTable(rows: Int = 3, cols: Int = 3) {
+        runWordEdit(R.string.status_table_added) { file ->
+            docxEngine.addTable(file, rows, cols)
         }
     }
 
@@ -770,7 +1245,23 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun runExcelEdit(@StringRes successMessageId: Int, action: (File) -> Result<ExcelWorkbookData>) {
+    fun addExcelSheet() {
+        runExcelEdit(R.string.status_sheet_added, switchToLastSheet = true) { file ->
+            xlsxEngine.addSheet(file)
+        }
+    }
+
+    fun sortExcelColumn(sheetIndex: Int, col: Int, ascending: Boolean) {
+        runExcelEdit(R.string.status_sheet_sorted) { file ->
+            xlsxEngine.sortByColumn(file, sheetIndex, col, ascending)
+        }
+    }
+
+    private fun runExcelEdit(
+        @StringRes successMessageId: Int,
+        switchToLastSheet: Boolean = false,
+        action: (File) -> Result<ExcelWorkbookData>
+    ) {
         if (_isEditing.value || _isSaving.value) return
         val activeWorkFile = workingFile ?: return
         val activeGen = documentGeneration
@@ -783,7 +1274,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (activeGen != documentGeneration) return@onSuccess
                 _excelWorkbook.value = updated
                 _totalPages.value = updated.sheets.size
-                if (_activeSheetIndex.value >= updated.sheets.size) {
+                if (switchToLastSheet && updated.sheets.isNotEmpty()) {
+                    _activeSheetIndex.value = updated.sheets.lastIndex
+                } else if (_activeSheetIndex.value >= updated.sheets.size) {
                     _activeSheetIndex.value = (updated.sheets.size - 1).coerceAtLeast(0)
                 }
                 _currentPage.value = _activeSheetIndex.value
@@ -825,18 +1318,23 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                             _currentPage.value = (restoredPages - 1).coerceAtLeast(0)
                         }
                         _selectedBlock.value = null
+                        renderedPagesCache.clear()
+                        inFlightPages.clear()
+                        _pageBitmaps.value = emptyMap()
                         pageBlocksCache.clear()
                         lastSnapshot.blocksMap.forEach { (page, list) ->
                             pageBlocksCache[page] = list.map { it.copy() }.toMutableList()
                         }
+                        publishBlocksMap()
+                        _pageAspectRatios.value = engine.getPageAspectRatios()
                         val page = _currentPage.value
                         val cached = pageBlocksCache[page]
-                        if (cached != null) {
-                            _textBlocks.value = cached.toList()
-                            _pageBitmap.value = engine.renderPage(page)
-                        } else {
-                            _textBlocks.value = emptyList()
-                            loadPageData(page, ++pageLoadGeneration, activeDocumentGeneration)
+                        _textBlocks.value = cached?.toList() ?: emptyList()
+                        _pageBitmap.value = null
+                        _pdfScrollRequest.value = page to System.nanoTime()
+                        ensurePdfPageLoaded(page)
+                        if (page + 1 < restoredPages) {
+                            ensurePdfPageLoaded(page + 1)
                         }
                     }
                     DocumentType.DOCX -> {
@@ -957,13 +1455,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         pageLoadGeneration++
         engine.close()
         clearUndoHistory()
-        pageBlocksCache.clear()
+        resetPdfCaches()
         workingFile?.let { try { it.delete() } catch (_: Exception) {} }
         workingFile = null
         documentTitle = ""
         resetRevisions()
-        _pageBitmap.value = null
-        _textBlocks.value = emptyList()
+        resetSearch()
         _selectedBlock.value = null
         _wordDocument.value = null
         _wordScrollRequest.value = null
@@ -979,14 +1476,87 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _loadState.value = PdfLoadState.Idle
     }
 
-    fun suggestedFileName(): String {
-        val base = documentTitle
+    private fun sanitizedBaseTitle(): String {
+        return documentTitle
             .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
             .trim()
             .take(80)
             .ifBlank { str(R.string.default_doc_name) }
+    }
+
+    fun suggestedFileName(): String {
+        val base = sanitizedBaseTitle()
         val suffix = str(R.string.edited_filename_suffix)
         return "${base}_${suffix}.${_documentType.value.extension}"
+    }
+
+    fun suggestedExportFileName(extension: String): String {
+        return "${sanitizedBaseTitle()}.${extension}"
+    }
+
+    fun exportAsPdfToDestination(destination: Uri) {
+        if (_isEditing.value || _isSaving.value) {
+            postStatus(str(R.string.status_operation_in_progress))
+            return
+        }
+        val docType = _documentType.value
+        val wordDoc = _wordDocument.value
+        val workbook = _excelWorkbook.value
+        if (docType == DocumentType.DOCX && wordDoc == null) return
+        if (docType == DocumentType.XLSX && workbook == null) return
+        if (docType == DocumentType.PDF) return
+
+        viewModelScope.launch {
+            _isSaving.value = true
+            var success = false
+            withContext(Dispatchers.IO) {
+                try {
+                    getApplication<Application>().contentResolver.openOutputStream(destination)?.use { output ->
+                        when (docType) {
+                            DocumentType.DOCX -> DocumentPrintHelper.exportWordToPdf(getApplication(), wordDoc!!, output)
+                            DocumentType.XLSX -> DocumentPrintHelper.exportExcelToPdf(getApplication(), workbook!!, output)
+                            DocumentType.PDF -> Unit
+                        }
+                    } ?: throw IllegalStateException(str(R.string.err_save_location))
+                    success = true
+                } catch (e: Exception) {
+                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
+                }
+            }
+            _isSaving.value = false
+            if (success) {
+                postStatus(str(R.string.status_exported_pdf))
+            }
+        }
+    }
+
+    fun exportAsCsvToDestination(destination: Uri) {
+        if (_isEditing.value || _isSaving.value) {
+            postStatus(str(R.string.status_operation_in_progress))
+            return
+        }
+        val sheet = _excelWorkbook.value?.sheets?.getOrNull(_activeSheetIndex.value)
+            ?: _excelWorkbook.value?.sheets?.firstOrNull()
+            ?: return
+
+        viewModelScope.launch {
+            _isSaving.value = true
+            var success = false
+            withContext(Dispatchers.IO) {
+                try {
+                    getApplication<Application>().contentResolver.openOutputStream(destination)?.use { output ->
+                        DocumentPrintHelper.exportExcelSheetToCsv(sheet, output)
+                    } ?: throw IllegalStateException(str(R.string.err_save_location))
+                    success = true
+                } catch (e: Exception) {
+                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
+                }
+            }
+            _isSaving.value = false
+            if (success) {
+                postStatus(str(R.string.status_exported_csv))
+            }
+        }
     }
 
     fun saveEditsToDestination(destination: Uri, onSuccess: () -> Unit) {

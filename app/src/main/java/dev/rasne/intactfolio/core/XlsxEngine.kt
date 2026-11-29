@@ -26,8 +26,10 @@ class XlsxEngine {
     companion object {
         const val S_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
         const val XML_NS = "http://www.w3.org/XML/1998/namespace"
+        private const val R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         private const val WORKBOOK_ENTRY = "xl/workbook.xml"
         private const val WORKBOOK_RELS_ENTRY = "xl/_rels/workbook.xml.rels"
+        private const val CONTENT_TYPES_ENTRY = "[Content_Types].xml"
         private const val SHARED_STRINGS_ENTRY = "xl/sharedStrings.xml"
         private const val CALC_CHAIN_ENTRY = "xl/calcChain.xml"
         private const val MIN_DISPLAY_ROWS = 12
@@ -68,7 +70,7 @@ class XlsxEngine {
 
     fun parse(file: File): ExcelWorkbookData {
         ZipFile(file).use { zip ->
-            if (zip.getEntry(WORKBOOK_ENTRY) == null) {
+            if (findZipEntry(zip, WORKBOOK_ENTRY) == null) {
                 throw IOException("Excel dosyası geçersiz: xl/workbook.xml bulunamadı.")
             }
             val sharedStrings = parseSharedStrings(zip)
@@ -98,7 +100,23 @@ class XlsxEngine {
             ?: throw IllegalArgumentException("Çalışma sayfası bulunamadı ($sheetIndex).")
 
         val isFormula = newValue.startsWith("=") && newValue.length > 1
-        rewriteSheetXml(file, sheet.entryPath, stripCalcChain = isFormula) { doc, sheetData, root ->
+        val hasFormulasOnSheet = sheet.cells.values.any { it.formula != null }
+        val updatedCellsMap = sheet.cells.toMutableMap()
+        if (newValue.isEmpty()) {
+            updatedCellsMap.remove(row to col)
+        } else {
+            updatedCellsMap[row to col] = ExcelCell(
+                row = row,
+                col = col,
+                ref = makeCellRef(row, col),
+                value = if (isFormula) "" else newValue,
+                formula = if (isFormula) newValue.substring(1) else null,
+                isNumeric = !isFormula && isPureNumber(newValue)
+            )
+        }
+        val evaluatedSheetCells = XlsxFormulaEvaluator.evaluateSheet(updatedCellsMap)
+
+        rewriteSheetXml(file, sheet.entryPath, stripCalcChain = isFormula || hasFormulasOnSheet) { doc, sheetData, root ->
             val prefix = sheetData.prefix ?: root.prefix
             val rowEl = findOrCreateRow(doc, sheetData, prefix, row)
             val cellRef = makeCellRef(row, col)
@@ -137,6 +155,7 @@ class XlsxEngine {
                     cellEl.appendChild(isEl)
                 }
             }
+            syncEvaluatedFormulaCaches(doc, sheetData, prefix, evaluatedSheetCells)
             updateDimensionIfPresent(root, sheetData)
         }
         parse(file)
@@ -230,6 +249,194 @@ class XlsxEngine {
                         c > col -> cellEl.setAttribute("r", makeCellRef(r, c - 1))
                     }
                 }
+            }
+            updateDimensionIfPresent(root, sheetData)
+        }
+        parse(file)
+    }
+
+    fun addSheet(file: File, name: String? = null): Result<ExcelWorkbookData> = runCatching {
+        val workbook = parse(file)
+        val existingNames = workbook.sheets.map { it.name }.toSet()
+        var sheetName = name?.trim()?.takeIf { it.isNotEmpty() }
+        if (sheetName == null) {
+            var num = workbook.sheets.size + 1
+            while ("Sayfa $num" in existingNames) num++
+            sheetName = "Sayfa $num"
+        }
+
+        val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "xlsx_add_sheet_${System.nanoTime()}.xlsx")
+        var copiedSuccessfully = false
+        try {
+            ZipFile(file).use { zip ->
+                val wbEntry = findZipEntry(zip, WORKBOOK_ENTRY)
+                    ?: throw IOException("xl/workbook.xml bulunamadı.")
+                val relsEntry = findZipEntry(zip, WORKBOOK_RELS_ENTRY)
+                val ctEntry = findZipEntry(zip, CONTENT_TYPES_ENTRY)
+
+                val existingNamesInZip = mutableSetOf<String>()
+                val zipEnum = zip.entries()
+                while (zipEnum.hasMoreElements()) {
+                    existingNamesInZip.add(zipEnum.nextElement().name.lowercase())
+                }
+
+                var sheetFileNum = workbook.sheets.size + 1
+                var newSheetPath = "xl/worksheets/sheet$sheetFileNum.xml"
+                while (newSheetPath.lowercase() in existingNamesInZip) {
+                    sheetFileNum++
+                    newSheetPath = "xl/worksheets/sheet$sheetFileNum.xml"
+                }
+                val relTarget = newSheetPath.removePrefix("xl/")
+
+                val relsDoc = if (relsEntry != null) {
+                    zip.getInputStream(relsEntry).use { createSecureDocumentBuilder().parse(it) }
+                } else {
+                    val emptyRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"""
+                    createSecureDocumentBuilder().parse(emptyRels.byteInputStream())
+                }
+                val relsRoot = relsDoc.documentElement ?: throw IOException("Geçersiz rels XML.")
+                val existingRelIds = directElementChildren(relsRoot)
+                    .mapNotNull { it.getAttribute("Id") }
+                    .toSet()
+                var rIdNum = existingRelIds.size + 1
+                while ("rId$rIdNum" in existingRelIds) rIdNum++
+                val newRId = "rId$rIdNum"
+
+                val relNs = relsRoot.namespaceURI ?: "http://schemas.openxmlformats.org/package/2006/relationships"
+                val relEl = relsDoc.createElementNS(relNs, "Relationship")
+                relEl.setAttribute("Id", newRId)
+                relEl.setAttribute("Type", "$R_NS/worksheet")
+                relEl.setAttribute("Target", relTarget)
+                relsRoot.appendChild(relEl)
+                val updatedRelsBytes = serializeXml(relsDoc)
+
+                val wbDoc = zip.getInputStream(wbEntry).use { createSecureDocumentBuilder().parse(it) }
+                val wbRoot = wbDoc.documentElement ?: throw IOException("Geçersiz workbook XML.")
+                val sheetsEl = directElementChildren(wbRoot).firstOrNull { localNameOf(it) == "sheets" }
+                    ?: createElement(wbDoc, wbRoot.prefix, "sheets").also { wbRoot.appendChild(it) }
+                val maxSheetId = directElementChildren(sheetsEl)
+                    .mapNotNull { it.getAttribute("sheetId").toIntOrNull() }
+                    .maxOrNull() ?: 0
+                val newSheetEl = createElement(wbDoc, wbRoot.prefix, "sheet")
+                newSheetEl.setAttribute("name", sheetName)
+                newSheetEl.setAttribute("sheetId", (maxSheetId + 1).toString())
+                newSheetEl.setAttributeNS(R_NS, "r:id", newRId)
+                sheetsEl.appendChild(newSheetEl)
+                val updatedWbBytes = serializeXml(wbDoc)
+
+                val updatedCtBytes = ctEntry?.let { entry ->
+                    val ctDoc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
+                    val ctRoot = ctDoc.documentElement
+                    if (ctRoot != null) {
+                        val ctNs = ctRoot.namespaceURI ?: "http://schemas.openxmlformats.org/package/2006/content-types"
+                        val partName = "/$newSheetPath"
+                        val alreadyPresent = directElementChildren(ctRoot).any {
+                            localNameOf(it) == "Override" && it.getAttribute("PartName") == partName
+                        }
+                        if (!alreadyPresent) {
+                            val ov = ctDoc.createElementNS(ctNs, "Override")
+                            ov.setAttribute("PartName", partName)
+                            ov.setAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")
+                            ctRoot.appendChild(ov)
+                        }
+                        serializeXml(ctDoc)
+                    } else null
+                }
+
+                val blankSheetXml = """
+                    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                    <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                        <dimension ref="A1:A1"/>
+                        <sheetData/>
+                    </worksheet>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+
+                ZipOutputStream(FileOutputStream(tempFile)).use { zos ->
+                    var wroteRels = false
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        when {
+                            entry.name.equals(wbEntry.name, ignoreCase = true) ->
+                                writeZipEntry(zos, wbEntry.name, updatedWbBytes)
+                            relsEntry != null && entry.name.equals(relsEntry.name, ignoreCase = true) -> {
+                                writeZipEntry(zos, relsEntry.name, updatedRelsBytes)
+                                wroteRels = true
+                            }
+                            ctEntry != null && updatedCtBytes != null && entry.name.equals(ctEntry.name, ignoreCase = true) ->
+                                writeZipEntry(zos, ctEntry.name, updatedCtBytes)
+                            else -> {
+                                zos.putNextEntry(ZipEntry(entry.name))
+                                zip.getInputStream(entry).use { it.copyTo(zos) }
+                                zos.closeEntry()
+                            }
+                        }
+                    }
+                    if (!wroteRels) {
+                        writeZipEntry(zos, WORKBOOK_RELS_ENTRY, updatedRelsBytes)
+                    }
+                    writeZipEntry(zos, newSheetPath, blankSheetXml)
+                }
+            }
+            copiedSuccessfully = true
+            replaceFile(tempFile, file)
+        } finally {
+            if (!copiedSuccessfully && tempFile.exists()) {
+                tempFile.delete()
+            }
+        }
+        parse(file)
+    }
+
+    fun sortByColumn(
+        file: File,
+        sheetIndex: Int,
+        col: Int,
+        ascending: Boolean = true
+    ): Result<ExcelWorkbookData> = runCatching {
+        require(col >= 0) { "Geçersiz sütun indeksi." }
+        val workbook = parse(file)
+        val sheet = workbook.sheets.getOrNull(sheetIndex)
+            ?: throw IllegalArgumentException("Çalışma sayfası bulunamadı.")
+
+        rewriteSheetXml(file, sheet.entryPath, stripCalcChain = true) { _, sheetData, root ->
+            val allRows = directElementChildren(sheetData).filter { localNameOf(it) == "row" }
+            val dataRows = allRows.filter { (it.getAttribute("r").toIntOrNull() ?: 0) >= 2 }
+            if (dataRows.size < 2) return@rewriteSheetXml
+
+            val targetRowNums = dataRows.mapNotNull { it.getAttribute("r").toIntOrNull() }.sorted()
+            if (targetRowNums.size != dataRows.size) return@rewriteSheetXml
+
+            val sortedRows = dataRows.sortedWith { rowA, rowB ->
+                val rA = rowA.getAttribute("r").toIntOrNull() ?: 0
+                val rB = rowB.getAttribute("r").toIntOrNull() ?: 0
+                val valA = sheet.cells[rA to col]?.value?.trim().orEmpty()
+                val valB = sheet.cells[rB to col]?.value?.trim().orEmpty()
+
+                val cmp = when {
+                    valA.isEmpty() && valB.isEmpty() -> 0
+                    valA.isEmpty() -> 1
+                    valB.isEmpty() -> -1
+                    else -> {
+                        val numA = valA.toDoubleOrNull()
+                        val numB = valB.toDoubleOrNull()
+                        val rawCmp = if (numA != null && numB != null) {
+                            numA.compareTo(numB)
+                        } else {
+                            valA.compareTo(valB, ignoreCase = true)
+                        }
+                        if (ascending) rawCmp else -rawCmp
+                    }
+                }
+                cmp
+            }
+
+            dataRows.forEach { sheetData.removeChild(it) }
+            sortedRows.forEachIndexed { idx, rowEl ->
+                val newR = targetRowNums[idx]
+                rowEl.setAttribute("r", newR.toString())
+                shiftRowCellsRow(rowEl, newR)
+                sheetData.appendChild(rowEl)
             }
             updateDimensionIfPresent(root, sheetData)
         }
@@ -336,7 +543,7 @@ class XlsxEngine {
     }
 
     private fun parseSharedStrings(zip: ZipFile): List<String> {
-        val entry = zip.getEntry(SHARED_STRINGS_ENTRY) ?: return emptyList()
+        val entry = findZipEntry(zip, SHARED_STRINGS_ENTRY) ?: return emptyList()
         val doc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
         val root = doc.documentElement ?: return emptyList()
         return directElementChildren(root)
@@ -362,7 +569,7 @@ class XlsxEngine {
     }
 
     private fun parseWorkbookRels(zip: ZipFile): Map<String, String> {
-        val entry = zip.getEntry(WORKBOOK_RELS_ENTRY) ?: return emptyMap()
+        val entry = findZipEntry(zip, WORKBOOK_RELS_ENTRY) ?: return emptyMap()
         val doc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
         val root = doc.documentElement ?: return emptyMap()
         val map = mutableMapOf<String, String>()
@@ -377,13 +584,22 @@ class XlsxEngine {
         return map
     }
 
-    private fun normalizeXlPath(target: String): String {
-        val trimmed = target.trimStart('/')
-        return if (trimmed.startsWith("xl/")) trimmed else "xl/$trimmed"
+    internal fun normalizeXlPath(target: String): String {
+        val raw = target.trim().replace('\\', '/').trimStart('/')
+        val combined = if (raw.startsWith("xl/", ignoreCase = true)) raw else "xl/$raw"
+        val resolved = ArrayDeque<String>()
+        for (part in combined.split('/')) {
+            when {
+                part.isEmpty() || part == "." -> continue
+                part == ".." -> if (resolved.isNotEmpty()) resolved.removeLast()
+                else -> resolved.addLast(part)
+            }
+        }
+        return resolved.joinToString("/")
     }
 
     private fun parseWorkbookSheets(zip: ZipFile, relsMap: Map<String, String>): List<Pair<String, String>> {
-        val entry = zip.getEntry(WORKBOOK_ENTRY)
+        val entry = findZipEntry(zip, WORKBOOK_ENTRY)
             ?: throw IOException("xl/workbook.xml bulunamadı.")
         val doc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
         val root = doc.documentElement ?: return emptyList()
@@ -404,7 +620,7 @@ class XlsxEngine {
         entryPath: String,
         sharedStrings: List<String>
     ): ExcelSheet {
-        val entry = zip.getEntry(entryPath)
+        val entry = findZipEntry(zip, entryPath)
             ?: throw IOException("Çalışma sayfası XML dosyası bulunamadı: $entryPath")
         val doc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
         val root = doc.documentElement ?: throw IOException("Geçersiz sayfa XML: $entryPath")
@@ -484,13 +700,14 @@ class XlsxEngine {
             }
         }
 
+        val evaluatedCells = XlsxFormulaEvaluator.evaluateSheet(cells)
         return ExcelSheet(
             index = sheetIndex,
             name = name,
             entryPath = entryPath,
             maxRow = max(actualMaxRow, MIN_DISPLAY_ROWS),
             maxCol = max(actualMaxCol + 1, MIN_DISPLAY_COLS),
-            cells = cells
+            cells = evaluatedCells
         )
     }
 
@@ -504,7 +721,7 @@ class XlsxEngine {
         var copiedSuccessfully = false
         try {
             ZipFile(file).use { zip ->
-                val sheetEntry = zip.getEntry(sheetEntryPath)
+                val sheetEntry = findZipEntry(zip, sheetEntryPath)
                     ?: throw IOException("Çalışma sayfası bulunamadı: $sheetEntryPath")
                 val doc = zip.getInputStream(sheetEntry).use { createSecureDocumentBuilder().parse(it) }
                 val root = doc.documentElement
@@ -522,11 +739,11 @@ class XlsxEngine {
                     val entries = zip.entries()
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
-                        if (stripCalcChain && entry.name == CALC_CHAIN_ENTRY) {
+                        if (stripCalcChain && entry.name.equals(CALC_CHAIN_ENTRY, ignoreCase = true)) {
                             continue
                         }
-                        if (entry.name == sheetEntryPath) {
-                            writeZipEntry(zos, sheetEntryPath, updatedBytes)
+                        if (entry.name.equals(sheetEntry.name, ignoreCase = true)) {
+                            writeZipEntry(zos, sheetEntry.name, updatedBytes)
                         } else {
                             zos.putNextEntry(ZipEntry(entry.name))
                             zip.getInputStream(entry).use { it.copyTo(zos) }
@@ -589,6 +806,36 @@ class XlsxEngine {
             rowEl.appendChild(newCell)
         }
         return newCell
+    }
+
+    private fun syncEvaluatedFormulaCaches(
+        doc: Document,
+        sheetData: Element,
+        prefix: String?,
+        evaluatedCells: Map<Pair<Int, Int>, ExcelCell>
+    ) {
+        for (rowEl in directElementChildren(sheetData)) {
+            if (localNameOf(rowEl) != "row") continue
+            val fallbackR = rowEl.getAttribute("r").toIntOrNull() ?: continue
+            for (cellEl in directElementChildren(rowEl)) {
+                if (localNameOf(cellEl) != "c") continue
+                val coord = parseCellRef(cellEl.getAttribute("r")) ?: continue
+                val fEl = directElementChildren(cellEl).firstOrNull { localNameOf(it) == "f" } ?: continue
+                if (fEl.textContent.isNullOrEmpty()) continue
+                val evalCell = evaluatedCells[coord] ?: evaluatedCells[fallbackR to coord.second] ?: continue
+                if (evalCell.value.startsWith("#")) continue
+
+                directElementChildren(cellEl).filter { localNameOf(it) == "v" }.forEach { cellEl.removeChild(it) }
+                if (evalCell.isNumeric) {
+                    cellEl.removeAttribute("t")
+                } else {
+                    cellEl.setAttribute("t", "str")
+                }
+                val vEl = createElement(doc, prefix, "v")
+                vEl.textContent = evalCell.value
+                cellEl.appendChild(vEl)
+            }
+        }
     }
 
     private fun shiftRowCellsRow(rowEl: Element, newRowNum: Int) {
@@ -689,22 +936,40 @@ class XlsxEngine {
         }
     }
 
+    private fun findZipEntry(zip: ZipFile, targetPath: String): ZipEntry? {
+        zip.getEntry(targetPath)?.let { return it }
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entry.name.equals(targetPath, ignoreCase = true)) {
+                return entry
+            }
+        }
+        return null
+    }
+
     private fun createSecureDocumentBuilder(): DocumentBuilder {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
-            isExpandEntityReferences = false
-            isXIncludeAware = false
+            try {
+                isExpandEntityReferences = false
+            } catch (_: Throwable) {
+            }
+            try {
+                isXIncludeAware = false
+            } catch (_: Throwable) {
+            }
             try {
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 setFeature("http://xml.org/sax/features/external-general-entities", false)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
         return factory.newDocumentBuilder()

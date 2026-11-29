@@ -21,10 +21,23 @@ import dev.rasne.intactfolio.R
 @Composable
 fun AddTextDialog(
     onDismiss: () -> Unit,
-    onAddText: (text: String, fontSize: Float) -> Unit
+    onAddText: (
+        text: String,
+        fontSize: Float,
+        isBold: Boolean,
+        isItalic: Boolean,
+        isUnderline: Boolean,
+        colorRgb: Int,
+        horizontalAlign: String?
+    ) -> Unit
 ) {
     var text by remember { mutableStateOf("") }
     var fontSize by remember { mutableFloatStateOf(14f) }
+    var isBold by remember { mutableStateOf(false) }
+    var isItalic by remember { mutableStateOf(false) }
+    var isUnderline by remember { mutableStateOf(false) }
+    var colorRgb by remember { mutableIntStateOf(0x000000) }
+    var horizontalAlign by remember { mutableStateOf<String?>("left") }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -122,6 +135,23 @@ fun AddTextDialog(
                     )
                 }
 
+                CompactTextFormatRow(
+                    isBold = isBold,
+                    onBoldChange = { isBold = it },
+                    isItalic = isItalic,
+                    onItalicChange = { isItalic = it },
+                    isUnderline = isUnderline,
+                    onUnderlineChange = { isUnderline = it },
+                    selectedColorRgb = colorRgb,
+                    onColorChange = { colorRgb = it }
+                )
+
+                CompactHorizontalAlignRow(
+                    selectedAlign = horizontalAlign,
+                    onAlignSelected = { horizontalAlign = it },
+                    allowDeselect = true
+                )
+
                 Text(
                     text = stringResource(R.string.hint_drag_text),
                     style = MaterialTheme.typography.bodySmall,
@@ -140,7 +170,15 @@ fun AddTextDialog(
                     Button(
                         onClick = {
                             if (text.isNotBlank()) {
-                                onAddText(text.trim(), fontSize)
+                                onAddText(
+                                    text.trim(),
+                                    fontSize,
+                                    isBold,
+                                    isItalic,
+                                    isUnderline,
+                                    colorRgb,
+                                    horizontalAlign
+                                )
                             }
                         },
                         enabled = text.isNotBlank()

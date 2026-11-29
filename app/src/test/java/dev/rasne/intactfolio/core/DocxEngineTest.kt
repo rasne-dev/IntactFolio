@@ -185,6 +185,92 @@ class DocxEngineTest {
         assertEquals(initialPages + 1, reparsed.pages.size)
     }
 
+    @Test
+    fun parseAndUpdate_handlesCaseInsensitiveDocumentEntry() {
+        val file = tempFolder.newFile("uppercase_entry.docx")
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+            </Types>
+        """.trimIndent()
+        val rels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="Word/Document.xml"/>
+            </Relationships>
+        """.trimIndent()
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body>
+                    <w:p><w:r><w:t>Merhaba Dünya</w:t></w:r></w:p>
+                    <w:sectPr/>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(file)).use { zos ->
+            fun put(name: String, text: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(text.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            put("[Content_Types].xml", contentTypes)
+            put("_rels/.rels", rels)
+            put("Word/Document.xml", docXml)
+        }
+
+        val parsed = engine.parse(file)
+        val para = parsed.elements.filterIsInstance<WordElement.WordParagraph>().single()
+        assertEquals("Merhaba Dünya", para.text)
+
+        val updated = engine.updateParagraph(file, para.bodyIndex, "Güncellendi").getOrThrow()
+        assertEquals(
+            "Güncellendi",
+            updated.elements.filterIsInstance<WordElement.WordParagraph>().single().text
+        )
+    }
+
+    @Test
+    fun updateParagraphFormattingAndAddTable_persistsRoundTrip() {
+        val file = tempFolder.newFile("formatted.docx")
+        engine.createSampleDocx(file)
+
+        val initial = engine.parse(file)
+        val firstPara = initial.elements.filterIsInstance<WordElement.WordParagraph>().first()
+
+        val formatted = engine.updateParagraph(
+            file = file,
+            bodyIndex = firstPara.bodyIndex,
+            newText = "Biçimli Başlık",
+            isBold = true,
+            isItalic = true,
+            isUnderline = true,
+            alignment = "center",
+            headingLevel = 2,
+            colorHex = "C62828"
+        ).getOrThrow()
+
+        val editedPara = formatted.elements.filterIsInstance<WordElement.WordParagraph>().first()
+        assertEquals("Biçimli Başlık", editedPara.text)
+        assertTrue(editedPara.isBold)
+        assertTrue(editedPara.isItalic)
+        assertTrue(editedPara.isUnderline)
+        assertEquals("center", editedPara.alignment)
+        assertEquals(2, editedPara.headingLevel)
+        assertEquals("C62828", editedPara.colorHex)
+
+        val tableBeforeCount = formatted.elements.filterIsInstance<WordElement.WordTable>().size
+        val withTable = engine.addTable(file, rows = 3, cols = 4).getOrThrow()
+        val tables = withTable.elements.filterIsInstance<WordElement.WordTable>()
+        assertEquals(tableBeforeCount + 1, tables.size)
+        assertEquals(3, tables.last().rows.size)
+        assertEquals(4, tables.last().rows.first().cells.size)
+        assertEquals("Başlık 1", tables.last().rows[0].cells[0].text)
+    }
+
     private fun createDocxWithExtraEntry(target: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>

@@ -46,11 +46,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableIntStateOf
 import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.ViewerMode
 import dev.rasne.intactfolio.model.WordDocumentData
@@ -80,8 +85,18 @@ fun WordDocumentView(
     viewerMode: ViewerMode,
     isEditing: Boolean,
     scrollToPageRequest: Pair<Int, Long>?,
+    highlightedElementId: String? = null,
     onVisiblePageChanged: (Int) -> Unit,
-    onUpdateParagraph: (bodyIndex: Int, newText: String) -> Unit,
+    onUpdateParagraph: (
+        bodyIndex: Int,
+        newText: String,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+        isUnderline: Boolean?,
+        alignment: String?,
+        headingLevel: Int?,
+        colorHex: String?
+    ) -> Unit,
     onDeleteElement: (bodyIndex: Int) -> Unit,
     onUpdateTableCell: (bodyIndex: Int, rowIndex: Int, colIndex: Int, newText: String) -> Unit
 ) {
@@ -148,6 +163,7 @@ fun WordDocumentView(
                     padTop = padTop,
                     padBottom = padBottom,
                     isEditMode = viewerMode == ViewerMode.EDIT,
+                    highlightedElementId = highlightedElementId,
                     onParagraphClick = { para ->
                         if (viewerMode == ViewerMode.EDIT && !isEditing) {
                             editingParagraph = para
@@ -170,6 +186,21 @@ fun WordDocumentView(
 
     editingParagraph?.let { para ->
         var textInput by remember(para.id) { mutableStateOf(para.text) }
+        var isBold by remember(para.id) { mutableStateOf(para.isBold) }
+        var isItalic by remember(para.id) { mutableStateOf(para.isItalic) }
+        var isUnderline by remember(para.id) { mutableStateOf(para.isUnderline) }
+        var alignment by remember(para.id) {
+            mutableStateOf(
+                when (para.alignment?.lowercase()) {
+                    "center" -> "center"
+                    "right", "end" -> "right"
+                    "both", "justify" -> "both"
+                    else -> "left"
+                }
+            )
+        }
+        var headingLevel by remember(para.id) { mutableIntStateOf(para.headingLevel.coerceIn(0, 3)) }
+        var colorRgb by remember(para.id) { mutableIntStateOf(parseHexColorRgb(para.colorHex)) }
         val focusRequester = remember(para.id) { FocusRequester() }
         LaunchedEffect(para.id) {
             try { focusRequester.requestFocus() } catch (_: Exception) {}
@@ -185,24 +216,99 @@ fun WordDocumentView(
                 )
             },
             text = {
-                OutlinedTextField(
-                    value = textInput,
-                    onValueChange = { textInput = it },
-                    label = { Text(stringResource(R.string.label_text)) },
-                    minLines = 3,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                )
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { textInput = it },
+                        label = { Text(stringResource(R.string.label_text)) },
+                        minLines = 3,
+                        maxLines = 7,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+
+                    CompactTextFormatRow(
+                        isBold = isBold,
+                        onBoldChange = { isBold = it },
+                        isItalic = isItalic,
+                        onItalicChange = { isItalic = it },
+                        isUnderline = isUnderline,
+                        onUnderlineChange = { isUnderline = it },
+                        selectedColorRgb = colorRgb,
+                        onColorChange = { colorRgb = it }
+                    )
+
+                    Text(
+                        text = stringResource(R.string.label_heading_style),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val styles = listOf(
+                            0 to stringResource(R.string.style_normal),
+                            1 to stringResource(R.string.style_h1),
+                            2 to stringResource(R.string.style_h2),
+                            3 to stringResource(R.string.style_h3)
+                        )
+                        styles.forEach { (level, label) ->
+                            FilterChip(
+                                selected = headingLevel == level,
+                                onClick = { headingLevel = level },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.label_alignment),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val aligns = listOf(
+                            "left" to stringResource(R.string.cd_align_left),
+                            "center" to stringResource(R.string.cd_align_center),
+                            "right" to stringResource(R.string.cd_align_right),
+                            "both" to stringResource(R.string.cd_align_justify)
+                        )
+                        aligns.forEach { (key, label) ->
+                            FilterChip(
+                                selected = alignment == key,
+                                onClick = { alignment = key },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         editingParagraph = null
-                        if (textInput != para.text) {
-                            onUpdateParagraph(para.bodyIndex, textInput)
-                        }
+                        onUpdateParagraph(
+                            para.bodyIndex,
+                            textInput,
+                            isBold,
+                            isItalic,
+                            isUnderline,
+                            alignment,
+                            headingLevel,
+                            colorRgbToHex(colorRgb)
+                        )
                     }
                 ) {
                     Text(stringResource(R.string.action_save))
@@ -219,10 +325,10 @@ fun WordDocumentView(
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_delete))
+                        Text(stringResource(R.string.action_delete), maxLines = 1)
                     }
                     TextButton(onClick = { editingParagraph = null }) {
-                        Text(stringResource(R.string.action_cancel))
+                        Text(stringResource(R.string.action_cancel), maxLines = 1)
                     }
                 }
             }
@@ -290,6 +396,7 @@ private fun WordPageSheet(
     padTop: Dp,
     padBottom: Dp,
     isEditMode: Boolean,
+    highlightedElementId: String?,
     onParagraphClick: (WordElement.WordParagraph) -> Unit,
     onTableCellClick: (bodyIndex: Int, rowIndex: Int, colIndex: Int, text: String) -> Unit
 ) {
@@ -330,6 +437,7 @@ private fun WordPageSheet(
                                 WordPageParagraphItem(
                                     paragraph = element,
                                     isEditMode = isEditMode,
+                                    isHighlighted = element.id == highlightedElementId,
                                     onClick = { onParagraphClick(element) }
                                 )
                             }
@@ -337,6 +445,7 @@ private fun WordPageSheet(
                                 WordPageTableItem(
                                     table = element,
                                     isEditMode = isEditMode,
+                                    isHighlighted = element.id == highlightedElementId,
                                     onCellClick = { rowIdx, colIdx, text ->
                                         onTableCellClick(element.bodyIndex, rowIdx, colIdx, text)
                                     }
@@ -361,6 +470,7 @@ private fun WordPageSheet(
 private fun WordPageParagraphItem(
     paragraph: WordElement.WordParagraph,
     isEditMode: Boolean,
+    isHighlighted: Boolean,
     onClick: () -> Unit
 ) {
     val isBlankLine = paragraph.text.isBlank()
@@ -383,12 +493,36 @@ private fun WordPageParagraphItem(
         else -> TextAlign.Start
     }
 
+    val textColor = when {
+        isBlankLine -> PaperMutedInk
+        !paragraph.colorHex.isNullOrBlank() -> Color(0xFF000000L or parseHexColorRgb(paragraph.colorHex).toLong())
+        else -> PaperInk
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isEditMode) {
+                if (isHighlighted) {
+                    Modifier.background(Color(0xFFFFC107).copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                } else {
                     Modifier
+                }
+            )
+            .then(
+                when {
+                    isHighlighted -> Modifier
+                        .border(1.5.dp, Color(0xFFFF8F00), RoundedCornerShape(4.dp))
+                        .then(
+                            if (isEditMode) {
+                                Modifier
+                                    .clickable(onClick = onClick)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            } else {
+                                Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            }
+                        )
+                    isEditMode -> Modifier
                         .border(
                             width = 1.dp,
                             color = EditHighlightBorder.copy(alpha = 0.35f),
@@ -396,8 +530,7 @@ private fun WordPageParagraphItem(
                         )
                         .clickable(onClick = onClick)
                         .padding(horizontal = 6.dp, vertical = 4.dp)
-                } else {
-                    Modifier
+                    else -> Modifier
                 }
             )
     ) {
@@ -405,9 +538,11 @@ private fun WordPageParagraphItem(
             text = if (isBlankLine) stringResource(R.string.word_blank_paragraph_edit) else paragraph.text,
             fontSize = fontSize,
             fontWeight = if (paragraph.isBold || paragraph.isHeading) FontWeight.Bold else FontWeight.Normal,
+            fontStyle = if (paragraph.isItalic) FontStyle.Italic else FontStyle.Normal,
+            textDecoration = if (paragraph.isUnderline) TextDecoration.Underline else TextDecoration.None,
             lineHeight = (fontSize.value * 1.45f).sp,
             textAlign = textAlign,
-            color = if (isBlankLine) PaperMutedInk else PaperInk,
+            color = textColor,
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -417,19 +552,20 @@ private fun WordPageParagraphItem(
 private fun WordPageTableItem(
     table: WordElement.WordTable,
     isEditMode: Boolean,
+    isHighlighted: Boolean,
     onCellClick: (rowIndex: Int, colIndex: Int, text: String) -> Unit
 ) {
     val scrollState = rememberScrollState()
-    val outerBorderColor = if (isEditMode) {
-        EditHighlightBorder.copy(alpha = 0.45f)
-    } else {
-        PaperTableBorder
+    val outerBorderColor = when {
+        isHighlighted -> Color(0xFFFF8F00)
+        isEditMode -> EditHighlightBorder.copy(alpha = 0.45f)
+        else -> PaperTableBorder
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, outerBorderColor, RoundedCornerShape(2.dp))
+            .border(if (isHighlighted) 2.dp else 1.dp, outerBorderColor, RoundedCornerShape(2.dp))
             .horizontalScroll(scrollState)
     ) {
         table.rows.forEachIndexed { rowIdx, row ->

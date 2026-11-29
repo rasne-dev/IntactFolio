@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -26,14 +28,38 @@ import dev.rasne.intactfolio.model.PdfTextBlock
 fun TextEditDialog(
     block: PdfTextBlock,
     onDismiss: () -> Unit,
-    onSaveEdit: (newText: String, isRemoved: Boolean) -> Unit
+    onSaveEdit: (
+        newText: String,
+        isRemoved: Boolean,
+        isBold: Boolean,
+        isItalic: Boolean,
+        isUnderline: Boolean,
+        colorRgb: Int,
+        fontSizeOverride: Float?,
+        horizontalAlign: String?
+    ) -> Unit
 ) {
     var fieldValue by remember(block.id) {
         mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length)))
     }
     val editedText = fieldValue.text
+    var isBold by remember(block.id) { mutableStateOf(block.isBold) }
+    var isItalic by remember(block.id) { mutableStateOf(block.isItalic) }
+    var isUnderline by remember(block.id) { mutableStateOf(block.isUnderline) }
+    var colorRgb by remember(block.id) { mutableIntStateOf(block.colorRgb) }
+    var horizontalAlign by remember(block.id) { mutableStateOf<String?>(null) }
+    val initialFontSize = remember(block.id) { block.fontSize.takeIf { it > 0f } ?: 12f }
+    var fontSize by remember(block.id) { mutableFloatStateOf(initialFontSize) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+
+    val hasAnyChange = editedText != block.text ||
+        isBold != block.isBold ||
+        isItalic != block.isItalic ||
+        isUnderline != block.isUnderline ||
+        colorRgb != block.colorRgb ||
+        horizontalAlign != null ||
+        kotlin.math.abs(fontSize - initialFontSize) >= 0.5f
 
     LaunchedEffect(block.id) {
         try { focusRequester.requestFocus() } catch (_: Exception) {}
@@ -106,6 +132,63 @@ fun TextEditDialog(
                     maxLines = 4
                 )
 
+                CompactTextFormatRow(
+                    isBold = isBold,
+                    onBoldChange = { isBold = it },
+                    isItalic = isItalic,
+                    onItalicChange = { isItalic = it },
+                    isUnderline = isUnderline,
+                    onUnderlineChange = { isUnderline = it },
+                    selectedColorRgb = colorRgb,
+                    onColorChange = { colorRgb = it }
+                )
+
+                CompactHorizontalAlignRow(
+                    selectedAlign = horizontalAlign,
+                    onAlignSelected = { horizontalAlign = it },
+                    allowDeselect = true
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_font_size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val decreaseLabel = stringResource(R.string.cd_decrease_font_size)
+                        val increaseLabel = stringResource(R.string.cd_increase_font_size)
+                        OutlinedButton(
+                            onClick = { fontSize = (fontSize - 1f).coerceAtLeast(6f) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 38.dp, minHeight = 32.dp)
+                                .height(32.dp)
+                                .semantics { contentDescription = decreaseLabel }
+                        ) { Text("-") }
+                        Text(
+                            text = stringResource(R.string.unit_pt, fontSize.toInt()),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        OutlinedButton(
+                            onClick = { fontSize = (fontSize + 1f).coerceAtMost(48f) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 38.dp, minHeight = 32.dp)
+                                .height(32.dp)
+                                .semantics { contentDescription = increaseLabel }
+                        ) { Text("+") }
+                    }
+                }
+
                 Text(
                     text = stringResource(R.string.hint_edit_pdf_direct),
                     style = MaterialTheme.typography.bodySmall,
@@ -136,13 +219,25 @@ fun TextEditDialog(
                             Text(stringResource(R.string.action_cancel), maxLines = 1)
                         }
                         Button(
-                            enabled = editedText != block.text,
+                            enabled = hasAnyChange,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             onClick = {
                                 if (editedText.isBlank()) {
                                     showDeleteConfirmation = true
                                 } else {
-                                    onSaveEdit(editedText, false)
+                                    val sizeOverride = if (kotlin.math.abs(fontSize - initialFontSize) >= 0.5f) {
+                                        fontSize
+                                    } else null
+                                    onSaveEdit(
+                                        editedText,
+                                        false,
+                                        isBold,
+                                        isItalic,
+                                        isUnderline,
+                                        colorRgb,
+                                        sizeOverride,
+                                        horizontalAlign
+                                    )
                                 }
                             }
                         ) {
@@ -164,7 +259,7 @@ fun TextEditDialog(
                 TextButton(
                     onClick = {
                         showDeleteConfirmation = false
-                        onSaveEdit("", true)
+                        onSaveEdit("", true, false, false, false, 0x000000, null, null)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) { Text(stringResource(R.string.action_delete)) }

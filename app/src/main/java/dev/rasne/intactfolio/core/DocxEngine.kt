@@ -36,7 +36,7 @@ class DocxEngine {
 
     fun parse(file: File): WordDocumentData {
         ZipFile(file).use { zip ->
-            val entry = zip.getEntry(DOCUMENT_ENTRY)
+            val entry = findZipEntry(zip, DOCUMENT_ENTRY)
                 ?: throw IOException("Word belgesi geçersiz: word/document.xml bulunamadı.")
             val doc = zip.getInputStream(entry).use { input ->
                 createSecureDocumentBuilder().parse(input)
@@ -47,7 +47,17 @@ class DocxEngine {
         }
     }
 
-    fun updateParagraph(file: File, bodyIndex: Int, newText: String): Result<WordDocumentData> = runCatching {
+    fun updateParagraph(
+        file: File,
+        bodyIndex: Int,
+        newText: String,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        alignment: String? = null,
+        headingLevel: Int? = null,
+        colorHex: String? = null
+    ): Result<WordDocumentData> = runCatching {
         rewriteDocumentXml(file) { doc, body ->
             val children = directElementChildren(body)
             val paragraph = children.getOrNull(bodyIndex)
@@ -55,7 +65,8 @@ class DocxEngine {
             if (localNameOf(paragraph) != "p") {
                 throw IllegalArgumentException("Seçilen öğe bir paragraf değil.")
             }
-            replaceParagraphText(doc, paragraph, newText)
+            applyParagraphProperties(doc, paragraph, paragraph.prefix ?: body.prefix, alignment, headingLevel)
+            replaceParagraphText(doc, paragraph, newText, isBold, isItalic, isUnderline, colorHex)
         }
         parse(file)
     }
@@ -76,12 +87,20 @@ class DocxEngine {
     fun addParagraph(
         file: File,
         text: String,
-        insertAfterBodyIndex: Int? = null
+        insertAfterBodyIndex: Int? = null,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        alignment: String? = null,
+        headingLevel: Int? = null,
+        colorHex: String? = null
     ): Result<WordDocumentData> = runCatching {
         rewriteDocumentXml(file) { doc, body ->
             val prefix = body.prefix
             val newP = createElement(doc, prefix, "p")
-            appendTextRuns(doc, newP, prefix, text, clonedRPr = null)
+            applyParagraphProperties(doc, newP, prefix, alignment, headingLevel)
+            val styledRPr = applyRunProperties(doc, null, prefix, isBold, isItalic, isUnderline, colorHex)
+            appendTextRuns(doc, newP, prefix, text, clonedRPr = styledRPr)
 
             val children = directElementChildren(body)
             val targetAfter = insertAfterBodyIndex?.let { children.getOrNull(it) }
@@ -97,6 +116,50 @@ class DocxEngine {
                 } else {
                     body.appendChild(newP)
                 }
+            }
+        }
+        parse(file)
+    }
+
+    fun addTable(file: File, rows: Int = 3, cols: Int = 3): Result<WordDocumentData> = runCatching {
+        val safeRows = rows.coerceIn(1, 10)
+        val safeCols = cols.coerceIn(1, 6)
+        rewriteDocumentXml(file) { doc, body ->
+            val prefix = body.prefix
+            val tbl = createElement(doc, prefix, "tbl")
+
+            val tblPr = createElement(doc, prefix, "tblPr")
+            val borders = createElement(doc, prefix, "tblBorders")
+            for (edge in listOf("top", "left", "bottom", "right", "insideH", "insideV")) {
+                val border = createElement(doc, prefix, edge)
+                setWAttr(border, prefix, "val", "single")
+                setWAttr(border, prefix, "sz", "4")
+                setWAttr(border, prefix, "space", "0")
+                setWAttr(border, prefix, "color", "CCCCCC")
+                borders.appendChild(border)
+            }
+            tblPr.appendChild(borders)
+            tbl.appendChild(tblPr)
+
+            for (r in 0 until safeRows) {
+                val tr = createElement(doc, prefix, "tr")
+                for (c in 0 until safeCols) {
+                    val tc = createElement(doc, prefix, "tc")
+                    val p = createElement(doc, prefix, "p")
+                    val cellText = if (r == 0) "Başlık ${c + 1}" else ""
+                    val rPr = if (r == 0) applyRunProperties(doc, null, prefix, true, null, null, null) else null
+                    appendTextRuns(doc, p, prefix, cellText, rPr)
+                    tc.appendChild(p)
+                    tr.appendChild(tc)
+                }
+                tbl.appendChild(tr)
+            }
+
+            val sectPr = directElementChildren(body).lastOrNull { localNameOf(it) == "sectPr" }
+            if (sectPr != null) {
+                body.insertBefore(tbl, sectPr)
+            } else {
+                body.appendChild(tbl)
             }
         }
         parse(file)
@@ -252,7 +315,10 @@ class DocxEngine {
                     val styleId = extractParagraphStyleId(el)
                     val headingLevel = resolveHeadingLevel(styleId)
                     val isHeading = headingLevel > 0
-                    val isBold = isHeading || hasBoldRun(el)
+                    val isBold = isHeading || hasRunFlag(el, "b")
+                    val isItalic = hasRunFlag(el, "i")
+                    val isUnderline = hasUnderlineRun(el)
+                    val colorHex = extractRunColorHex(el)
                     val alignment = extractParagraphAlignment(el)
                     val content = extractParagraphContent(el)
                     val hasInlineSectPr = hasParagraphSectPr(el)
@@ -274,7 +340,10 @@ class DocxEngine {
                             headingLevel = headingLevel,
                             alignment = alignment,
                             startsNewPage = startsNewPage,
-                            hasPageBreakAfter = hasPageBreakAfter
+                            hasPageBreakAfter = hasPageBreakAfter,
+                            isItalic = isItalic,
+                            isUnderline = isUnderline,
+                            colorHex = colorHex
                         )
                     )
                 }
@@ -487,23 +556,48 @@ class DocxEngine {
         return 0
     }
 
-    private fun hasBoldRun(p: Element): Boolean {
+    private fun hasRunFlag(p: Element, tagName: String): Boolean {
         val pPr = directElementChildren(p).firstOrNull { localNameOf(it) == "pPr" }
         val pRPr = pPr?.let { directElementChildren(it).firstOrNull { c -> localNameOf(c) == "rPr" } }
-        if (pRPr != null && isBoldRPr(pRPr)) return true
+        if (pRPr != null && isFlagEnabledInRPr(pRPr, tagName)) return true
 
         val runs = directElementChildren(p).filter { localNameOf(it) == "r" }
         if (runs.isEmpty()) return false
         return runs.any { run ->
             val rPr = directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" }
-            rPr != null && isBoldRPr(rPr)
+            rPr != null && isFlagEnabledInRPr(rPr, tagName)
         }
     }
 
-    private fun isBoldRPr(rPr: Element): Boolean {
-        val b = directElementChildren(rPr).firstOrNull { localNameOf(it) == "b" } ?: return false
-        val value = attrByLocalName(b, "val")?.lowercase()
+    private fun isFlagEnabledInRPr(rPr: Element, tagName: String): Boolean {
+        val flag = directElementChildren(rPr).firstOrNull { localNameOf(it) == tagName } ?: return false
+        val value = attrByLocalName(flag, "val")?.lowercase()
         return value != "0" && value != "false"
+    }
+
+    private fun hasUnderlineRun(p: Element): Boolean {
+        val rPrs = directElementChildren(p)
+            .filter { localNameOf(it) == "r" }
+            .mapNotNull { run -> directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" } }
+        return rPrs.any { rPr ->
+            val u = directElementChildren(rPr).firstOrNull { localNameOf(it) == "u" } ?: return@any false
+            val v = attrByLocalName(u, "val")?.lowercase()
+            v == null || v != "none"
+        }
+    }
+
+    private fun extractRunColorHex(p: Element): String? {
+        val rPrs = directElementChildren(p)
+            .filter { localNameOf(it) == "r" }
+            .mapNotNull { run -> directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" } }
+        for (rPr in rPrs) {
+            val c = directElementChildren(rPr).firstOrNull { localNameOf(it) == "color" } ?: continue
+            val v = attrByLocalName(c, "val")?.uppercase() ?: continue
+            if (v != "AUTO" && v.matches(Regex("^[0-9A-F]{6}$"))) {
+                return v
+            }
+        }
+        return null
     }
 
     private class ParagraphContentScan {
@@ -567,7 +661,105 @@ class DocxEngine {
         }
     }
 
-    private fun replaceParagraphText(doc: Document, paragraph: Element, newText: String) {
+    private fun setWAttr(el: Element, prefix: String?, name: String, value: String) {
+        val qName = if (!prefix.isNullOrBlank()) "$prefix:$name" else name
+        el.setAttributeNS(W_NS, qName, value)
+    }
+
+    private fun applyParagraphProperties(
+        doc: Document,
+        paragraph: Element,
+        prefix: String?,
+        alignment: String?,
+        headingLevel: Int?
+    ) {
+        if (alignment == null && headingLevel == null) return
+        val existingPPr = directElementChildren(paragraph).firstOrNull { localNameOf(it) == "pPr" }
+        val pPr = existingPPr ?: createElement(doc, prefix, "pPr").also { created ->
+            val firstChild = paragraph.firstChild
+            if (firstChild != null) paragraph.insertBefore(created, firstChild) else paragraph.appendChild(created)
+        }
+
+        if (headingLevel != null) {
+            directElementChildren(pPr).filter { localNameOf(it) == "pStyle" }.forEach { pPr.removeChild(it) }
+            if (headingLevel in 1..3) {
+                val pStyle = createElement(doc, prefix, "pStyle")
+                setWAttr(pStyle, prefix, "val", "Heading$headingLevel")
+                val first = pPr.firstChild
+                if (first != null) pPr.insertBefore(pStyle, first) else pPr.appendChild(pStyle)
+            }
+        }
+
+        if (alignment != null) {
+            directElementChildren(pPr).filter { localNameOf(it) == "jc" }.forEach { pPr.removeChild(it) }
+            val normalizedAlign = when (alignment.lowercase()) {
+                "center" -> "center"
+                "right", "end" -> "right"
+                "both", "justify" -> "both"
+                else -> "left"
+            }
+            val jc = createElement(doc, prefix, "jc")
+            setWAttr(jc, prefix, "val", normalizedAlign)
+            pPr.appendChild(jc)
+        }
+    }
+
+    private fun applyRunProperties(
+        doc: Document,
+        existingRPr: Element?,
+        prefix: String?,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+        isUnderline: Boolean?,
+        colorHex: String?
+    ): Element? {
+        if (existingRPr == null && isBold == null && isItalic == null && isUnderline == null && colorHex == null) {
+            return null
+        }
+        val rPr = existingRPr ?: createElement(doc, prefix, "rPr")
+
+        fun setToggle(tag: String, enabled: Boolean?) {
+            if (enabled == null) return
+            directElementChildren(rPr).filter { localNameOf(it) == tag }.forEach { rPr.removeChild(it) }
+            if (enabled) {
+                rPr.appendChild(createElement(doc, prefix, tag))
+            }
+        }
+
+        setToggle("b", isBold)
+        setToggle("i", isItalic)
+
+        if (isUnderline != null) {
+            directElementChildren(rPr).filter { localNameOf(it) == "u" }.forEach { rPr.removeChild(it) }
+            if (isUnderline) {
+                val u = createElement(doc, prefix, "u")
+                setWAttr(u, prefix, "val", "single")
+                rPr.appendChild(u)
+            }
+        }
+
+        if (colorHex != null) {
+            directElementChildren(rPr).filter { localNameOf(it) == "color" }.forEach { rPr.removeChild(it) }
+            val cleanedHex = colorHex.trim().removePrefix("#").uppercase()
+            if (cleanedHex.matches(Regex("^[0-9A-F]{6}$")) && cleanedHex != "000000") {
+                val colorEl = createElement(doc, prefix, "color")
+                setWAttr(colorEl, prefix, "val", cleanedHex)
+                rPr.appendChild(colorEl)
+            }
+        }
+
+        return if (directElementChildren(rPr).isEmpty() && existingRPr == null) null else rPr
+    }
+
+    private fun replaceParagraphText(
+        doc: Document,
+        paragraph: Element,
+        newText: String,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        isUnderline: Boolean? = null,
+        colorHex: String? = null
+    ) {
         val prefix = paragraph.prefix
         var pPr: Element? = null
         var firstRPr: Element? = null
@@ -587,6 +779,8 @@ class DocxEngine {
             }
         }
 
+        val resolvedRPr = applyRunProperties(doc, firstRPr, prefix, isBold, isItalic, isUnderline, colorHex)
+
         val toRemove = mutableListOf<Node>()
         val childList = paragraph.childNodes
         for (i in 0 until childList.length) {
@@ -597,7 +791,7 @@ class DocxEngine {
         }
         toRemove.forEach { paragraph.removeChild(it) }
 
-        appendTextRuns(doc, paragraph, prefix, newText, firstRPr)
+        appendTextRuns(doc, paragraph, prefix, newText, resolvedRPr)
     }
 
     private fun appendTextRuns(
@@ -629,7 +823,7 @@ class DocxEngine {
         var copiedSuccessfully = false
         try {
             ZipFile(file).use { zip ->
-                val docEntry = zip.getEntry(DOCUMENT_ENTRY)
+                val docEntry = findZipEntry(zip, DOCUMENT_ENTRY)
                     ?: throw IOException("word/document.xml bulunamadı.")
                 val doc = zip.getInputStream(docEntry).use { input ->
                     createSecureDocumentBuilder().parse(input)
@@ -644,8 +838,8 @@ class DocxEngine {
                     val entries = zip.entries()
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
-                        if (entry.name == DOCUMENT_ENTRY) {
-                            writeZipEntry(zos, DOCUMENT_ENTRY, updatedBytes)
+                        if (entry.name.equals(docEntry.name, ignoreCase = true)) {
+                            writeZipEntry(zos, docEntry.name, updatedBytes)
                         } else {
                             val newEntry = ZipEntry(entry.name)
                             zos.putNextEntry(newEntry)
@@ -730,22 +924,40 @@ class DocxEngine {
         }
     }
 
+    private fun findZipEntry(zip: ZipFile, targetPath: String): ZipEntry? {
+        zip.getEntry(targetPath)?.let { return it }
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entry.name.equals(targetPath, ignoreCase = true)) {
+                return entry
+            }
+        }
+        return null
+    }
+
     private fun createSecureDocumentBuilder(): DocumentBuilder {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
-            isExpandEntityReferences = false
-            isXIncludeAware = false
+            try {
+                isExpandEntityReferences = false
+            } catch (_: Throwable) {
+            }
+            try {
+                isXIncludeAware = false
+            } catch (_: Throwable) {
+            }
             try {
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 setFeature("http://xml.org/sax/features/external-general-entities", false)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
         return factory.newDocumentBuilder()

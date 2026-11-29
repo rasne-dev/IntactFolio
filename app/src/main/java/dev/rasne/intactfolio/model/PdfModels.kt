@@ -15,13 +15,23 @@ data class PdfTextBlock(
      */
     val pdfBounds: RectF,
     val fontSize: Float,
-    val baselineY: Float = 0f
+    val baselineY: Float = 0f,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false,
+    val colorRgb: Int = 0x000000,
+    val isUnderline: Boolean = false
 )
 
 data class TextEditOperation(
     val targetBlock: PdfTextBlock,
     val newText: String, // Empty string means "Remove / Redact"
-    val isRemoved: Boolean = false
+    val isRemoved: Boolean = false,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false,
+    val colorRgb: Int = 0x000000,
+    val fontSizeOverride: Float? = null,
+    val isUnderline: Boolean = false,
+    val horizontalAlign: String? = null
 )
 
 sealed class PdfLoadState {
@@ -40,9 +50,33 @@ enum class ViewerMode {
     EDIT
 }
 
+enum class GuideKind {
+    CENTER,
+    EDGE,
+    MARGIN
+}
+
 data class AlignmentGuide(
     val isVertical: Boolean,
     val position: Float,
+    val label: String? = null,
+    val kind: GuideKind = GuideKind.CENTER
+)
+
+data class SpacingGuide(
+    val isVertical: Boolean,
+    val axisPosition: Float,
+    val start: Float,
+    val end: Float,
     val label: String? = null
+)
+
+data class SearchMatch(
+    val pageIndex: Int,
+    val itemId: String,
+    val preview: String,
+    val sheetIndex: Int = 0,
+    val row: Int = 0,
+    val col: Int = 0
 )
 

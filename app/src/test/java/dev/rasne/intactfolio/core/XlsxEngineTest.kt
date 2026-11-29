@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
@@ -28,6 +29,15 @@ class XlsxEngineTest {
         assertEquals("AA", XlsxEngine.colIndexToLetter(26))
         assertEquals(26, XlsxEngine.letterToColIndex("AA"))
         assertEquals(12 to 27, XlsxEngine.parseCellRef("AB12"))
+    }
+
+    @Test
+    fun normalizeXlPath_resolvesRelativeParentAndBackslashTargets() {
+        assertEquals("xl/worksheets/sheet1.xml", engine.normalizeXlPath("worksheets/sheet1.xml"))
+        assertEquals("xl/worksheets/sheet1.xml", engine.normalizeXlPath("/xl/worksheets/sheet1.xml"))
+        assertEquals("xl/worksheets/sheet1.xml", engine.normalizeXlPath("../xl/worksheets/sheet1.xml"))
+        assertEquals("xl/worksheets/sheet1.xml", engine.normalizeXlPath("./worksheets/sheet1.xml"))
+        assertEquals("xl/worksheets/sheet1.xml", engine.normalizeXlPath("worksheets\\sheet1.xml"))
     }
 
     @Test
@@ -101,6 +111,61 @@ class XlsxEngineTest {
         // Delete col 1 -> moves back to col 1
         val afterDeleteCol = engine.deleteColumn(file, sheetIndex = 0, col = 1).getOrThrow()
         assertEquals("Tutar (TL)", afterDeleteCol.sheets[0].cells[1 to 1]?.value)
+    }
+
+    @Test
+    fun updateCellFormula_addSheet_andSortByColumn_workCleanly() {
+        val file = tempFolder.newFile("sheets_ops.xlsx")
+        engine.createSampleXlsx(file)
+
+        // Update cell B2 from 1250 to 2000 and verify dependent SUM(B2:B4) formula updates live
+        val updated = engine.updateCell(file, sheetIndex = 0, row = 2, col = 1, newValue = "2000").getOrThrow()
+        assertEquals("3400", updated.sheets[0].cells[5 to 1]?.value)
+
+        // Add new sheet
+        val withSheet = engine.addSheet(file, name = "YeniSayfa").getOrThrow()
+        assertEquals(3, withSheet.sheets.size)
+        assertEquals("YeniSayfa", withSheet.sheets[2].name)
+
+        // Sort sheet 1 ("Notlar") or create numeric rows on sheet 2 and sort ascending/descending
+        engine.updateCell(file, sheetIndex = 2, row = 1, col = 0, newValue = "Ad")
+        engine.updateCell(file, sheetIndex = 2, row = 1, col = 1, newValue = "Puan")
+        engine.updateCell(file, sheetIndex = 2, row = 2, col = 0, newValue = "Ali")
+        engine.updateCell(file, sheetIndex = 2, row = 2, col = 1, newValue = "30")
+        engine.updateCell(file, sheetIndex = 2, row = 3, col = 0, newValue = "Veli")
+        engine.updateCell(file, sheetIndex = 2, row = 3, col = 1, newValue = "5")
+        engine.updateCell(file, sheetIndex = 2, row = 4, col = 0, newValue = "Can")
+        engine.updateCell(file, sheetIndex = 2, row = 4, col = 1, newValue = "100")
+
+        val sortedAsc = engine.sortByColumn(file, sheetIndex = 2, col = 1, ascending = true).getOrThrow()
+        assertEquals("Puan", sortedAsc.sheets[2].cells[1 to 1]?.value) // Header preserved
+        assertEquals("5", sortedAsc.sheets[2].cells[2 to 1]?.value)
+        assertEquals("30", sortedAsc.sheets[2].cells[3 to 1]?.value)
+        assertEquals("100", sortedAsc.sheets[2].cells[4 to 1]?.value)
+
+        val sortedDesc = engine.sortByColumn(file, sheetIndex = 2, col = 1, ascending = false).getOrThrow()
+        assertEquals("100", sortedDesc.sheets[2].cells[2 to 1]?.value)
+        assertEquals("5", sortedDesc.sheets[2].cells[4 to 1]?.value)
+    }
+
+    @Test
+    fun exportExcelSheetToCsv_outputsUtf8BomQuotedFieldsAndEvaluatedFormulas() {
+        val file = tempFolder.newFile("csv_export.xlsx")
+        engine.createSampleXlsx(file)
+        engine.updateCell(file, sheetIndex = 0, row = 2, col = 2, newValue = "Gıda, \"Özel\"").getOrThrow()
+
+        val wb = engine.parse(file)
+        val baos = ByteArrayOutputStream()
+        DocumentPrintHelper.exportExcelSheetToCsv(wb.sheets[0], baos)
+
+        val bytes = baos.toByteArray()
+        assertEquals(0xEF.toByte(), bytes[0])
+        assertEquals(0xBB.toByte(), bytes[1])
+        assertEquals(0xBF.toByte(), bytes[2])
+
+        val csvText = bytes.copyOfRange(3, bytes.size).toString(Charsets.UTF_8)
+        assertTrue(csvText.contains("\"Gıda, \"\"Özel\"\"\""))
+        assertTrue(csvText.contains("Toplam,2650,Aylık"))
     }
 
     private fun createXlsxWithSharedStringsAndExtra(target: File) {
