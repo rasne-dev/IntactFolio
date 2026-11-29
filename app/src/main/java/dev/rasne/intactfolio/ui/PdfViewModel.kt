@@ -4,8 +4,11 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.rasne.intactfolio.R
+import dev.rasne.intactfolio.core.AppPreferences
 import dev.rasne.intactfolio.core.DocxEngine
 import dev.rasne.intactfolio.core.PdfEngine
 import dev.rasne.intactfolio.core.XlsxEngine
@@ -32,7 +35,6 @@ import java.util.zip.ZipFile
 private data class UndoSnapshot(
     val file: File,
     val blocksMap: Map<Int, List<PdfTextBlock>>,
-    /** Bu anlık görüntü alındığında belgenin revizyon numarası (geri alınca buna dönülür). */
     val revision: Long = 0L,
     val activeSheetIndex: Int = 0
 )
@@ -41,7 +43,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val MAX_UNDO_STEPS = 20
-        /** Geri alma anlık görüntülerinin toplam disk bütçesi. Büyük belgelerde önbelleğin şişmesini önler. */
         const val MAX_UNDO_BYTES = 256L * 1024L * 1024L
     }
 
@@ -103,14 +104,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    /** Mevcut durum mesajı bir düzenlemenin sonucuysa true (arayüz "Geri Al" eylemi sunabilir). */
     private val _statusUndoable = MutableStateFlow(false)
     val statusUndoable: StateFlow<Boolean> = _statusUndoable.asStateFlow()
 
-    /**
-     * Revizyon takibi: her başarılı değişiklik yeni bir numara üretir, geri alma önceki numaraya döner.
-     * Kaydedilen revizyon ile mevcut revizyon farklıysa kaydedilmemiş değişiklik vardır.
-     */
     private var revisionCounter = 0L
     private val _revision = MutableStateFlow(0L)
     private val _savedRevision = MutableStateFlow(0L)
@@ -120,11 +116,15 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     private var workingFile: File? = null
     private var documentTitle: String = ""
-    /** Invalidates work started for a previously opened or closed document. */
     private var documentGeneration = 0L
     private var pageLoadGeneration = 0L
     private val undoHistory = mutableListOf<UndoSnapshot>()
     private val pageBlocksCache = mutableMapOf<Int, MutableList<PdfTextBlock>>()
+
+    private fun str(@StringRes id: Int, vararg args: Any): String {
+        val localizedContext = AppPreferences.wrapContext(getApplication())
+        return if (args.isEmpty()) localizedContext.getString(id) else localizedContext.getString(id, *args)
+    }
 
     private fun postStatus(message: String, undoable: Boolean = false) {
         _statusUndoable.value = undoable
@@ -137,7 +137,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _savedRevision.value = 0L
     }
 
-    /** Başarılı her değişiklikten sonra ortak durum güncellemesi. */
     private fun markModified() {
         _revision.value = ++revisionCounter
         _editCount.value = _editCount.value + 1
@@ -155,10 +154,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.pdf")
                 engine.createSamplePdf(sampleFile)
-                openFile(sampleFile, "Örnek PDF Belgesi", DocumentType.PDF, generation)
+                openFile(sampleFile, str(R.string.sample_pdf_title), DocumentType.PDF, generation)
             } catch (e: Exception) {
                 if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error("Örnek PDF oluşturulamadı: ${e.message}")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_pdf, e.message ?: ""))
                 }
             }
         }
@@ -171,10 +170,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.docx")
                 withContext(Dispatchers.IO) { docxEngine.createSampleDocx(sampleFile) }
-                openFile(sampleFile, "Örnek Word Belgesi", DocumentType.DOCX, generation)
+                openFile(sampleFile, str(R.string.sample_docx_title), DocumentType.DOCX, generation)
             } catch (e: Exception) {
                 if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error("Örnek Word belgesi oluşturulamadı: ${e.message}")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_docx, e.message ?: ""))
                 }
             }
         }
@@ -187,10 +186,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val sampleFile = File(getApplication<Application>().cacheDir, "sample_source_${System.currentTimeMillis()}.xlsx")
                 withContext(Dispatchers.IO) { xlsxEngine.createSampleXlsx(sampleFile) }
-                openFile(sampleFile, "Örnek Excel Tablosu", DocumentType.XLSX, generation)
+                openFile(sampleFile, str(R.string.sample_xlsx_title), DocumentType.XLSX, generation)
             } catch (e: Exception) {
                 if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error("Örnek Excel tablosu oluşturulamadı: ${e.message}")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_sample_xlsx, e.message ?: ""))
                 }
             }
         }
@@ -206,7 +205,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 val target = File(context.cacheDir, "opened_doc_${System.currentTimeMillis()}.tmp")
                 tempFile = target
 
-                // Kopyalama ana iş parçacığında yapılırsa büyük dosyalarda / yavaş sağlayıcılarda ANR olur
                 val copiedBytes = withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri) ?: return@withContext -1L
                     input.use { i ->
@@ -222,12 +220,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (copiedBytes < 0L) {
                     target.delete()
-                    _loadState.value = PdfLoadState.Error("Dosya okunamadı. Lütfen farklı bir dosya deneyin.")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_file_unreadable))
                     return@launch
                 }
                 if (copiedBytes == 0L) {
                     target.delete()
-                    _loadState.value = PdfLoadState.Error("Dosya boş. Lütfen geçerli bir belge seçin.")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_file_empty))
                     return@launch
                 }
 
@@ -239,13 +237,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (detectedType == null) {
                     target.delete()
-                    _loadState.value = PdfLoadState.Error(
-                        "Desteklenmeyen dosya formatı. Yalnızca PDF, Word (.docx) ve Excel (.xlsx) dosyaları desteklenir."
-                    )
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_unsupported_format))
                     return@launch
                 }
 
-                val displayTitle = rawFileName.substringBeforeLast('.', rawFileName).ifBlank { "Belge" }
+                val displayTitle = rawFileName.substringBeforeLast('.', rawFileName)
+                    .ifBlank { str(R.string.default_doc_name) }
                 openFile(target, displayTitle, detectedType, generation)
             } catch (e: Exception) {
                 try { tempFile?.delete() } catch (_: Exception) {}
@@ -271,15 +268,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
         } catch (_: Exception) {
         }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "Belge"
+        return uri.lastPathSegment?.substringAfterLast('/') ?: str(R.string.default_doc_name)
     }
 
-    /**
-     * 3 katmanlı belge türü algılama:
-     * 1) ContentResolver MIME türü
-     * 2) Dosya uzantısı (.pdf, .docx, .xlsx)
-     * 3) Dosya imzası (magic bytes: %PDF veya ZIP içindeki word/document.xml / xl/workbook.xml)
-     */
     private fun detectDocumentType(uri: Uri, file: File, fileName: String): DocumentType? {
         val mime = try {
             getApplication<Application>().contentResolver.getType(uri)?.lowercase()
@@ -323,13 +314,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun friendlyOpenError(e: Exception): String = when (e) {
-        is SecurityException ->
-            "Bu belge parola korumalı. Parola korumalı belgeler şu an desteklenmiyor."
-        is java.io.FileNotFoundException ->
-            "Dosya bulunamadı ya da erişim izni verilmedi."
-        is java.io.IOException ->
-            "Belge okunamadı. Dosya bozuk veya desteklenmeyen bir yapıda olabilir."
-        else -> "Dosya açılamadı: ${e.message}"
+        is SecurityException -> str(R.string.err_password_protected)
+        is java.io.FileNotFoundException -> str(R.string.err_file_not_found)
+        is java.io.IOException -> str(R.string.err_file_corrupt)
+        else -> str(R.string.err_open_generic, e.message ?: "")
     }
 
     private suspend fun openFile(
@@ -364,6 +352,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _pageBitmap.value = null
         _textBlocks.value = emptyList()
         _wordDocument.value = null
+        _wordScrollRequest.value = null
         _excelWorkbook.value = null
         _activeSheetIndex.value = 0
         _documentType.value = docType
@@ -377,7 +366,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 val count = engine.openFile(workFile)
                 if (generation != documentGeneration) return
                 if (count == 0) {
-                    _loadState.value = PdfLoadState.Error("PDF dosyası okunamadı veya sayfa bulunamadı.")
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_pdf_no_pages))
                     return
                 }
                 _totalPages.value = count
@@ -392,7 +381,6 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation != documentGeneration) return
                 val pageCount = docData.pages.size.coerceAtLeast(1)
                 _wordDocument.value = docData
-                _wordScrollRequest.value = null
                 _totalPages.value = pageCount
                 _currentPage.value = 0
                 _editCount.value = 0
@@ -428,14 +416,14 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             _textBlocks.value = blocks.toList()
             _isPageLoading.value = false
             if (bitmap == null) {
-                postStatus("Sayfa görüntülenemedi (bellek yetersiz olabilir).")
+                postStatus(str(R.string.err_page_oom))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             if (requestGeneration == pageLoadGeneration && documentGeneration == this.documentGeneration) {
                 _isPageLoading.value = false
-                postStatus("Sayfa yüklenemedi: ${e.message}")
+                postStatus(str(R.string.err_page_load, e.message ?: ""))
             }
         }
     }
@@ -521,7 +509,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
-                postStatus(if (isRemoved) "Metin silindi" else "Metin güncellendi", undoable = snapshot != null)
+                postStatus(
+                    str(if (isRemoved) R.string.status_text_deleted else R.string.status_text_updated),
+                    undoable = snapshot != null
+                )
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
@@ -529,7 +520,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (_currentPage.value == pageIndex) {
                     _textBlocks.value = listBeforeEdit
                 }
-                postStatus("Düzenleme hatası: ${err.message}")
+                postStatus(str(R.string.err_edit_failed, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -570,11 +561,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
-                postStatus("Yeni metin eklendi", undoable = snapshot != null)
+                postStatus(str(R.string.status_text_added), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus("Metin ekleme hatası: ${err.message}")
+                postStatus(str(R.string.err_add_text_failed, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -618,11 +609,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (_currentPage.value == pageIndex) {
                     _pageBitmap.value = updatedBitmap
                 }
-                postStatus("Metin taşındı", undoable = snapshot != null)
+                postStatus(str(R.string.status_text_moved), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus("Metin taşıma hatası: ${err.message}")
+                postStatus(str(R.string.err_move_text_failed, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -659,12 +650,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 val targetPage = (insertAfter + 1).coerceAtMost(newTotalPages - 1)
                 _currentPage.value = targetPage
                 _selectedBlock.value = null
-                postStatus("Yeni sayfa eklendi", undoable = snapshot != null)
+                postStatus(str(R.string.status_page_added), undoable = snapshot != null)
                 loadPageData(targetPage, ++pageLoadGeneration, activeDocumentGeneration)
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus("Sayfa ekleme hatası: ${err.message}")
+                postStatus(str(R.string.err_add_page_failed, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -673,38 +664,38 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     // --- Word (.docx) Operations ---
 
     fun updateWordParagraph(bodyIndex: Int, newText: String) {
-        runWordEdit("Paragraf güncellendi") { file ->
+        runWordEdit(R.string.status_paragraph_updated) { file ->
             docxEngine.updateParagraph(file, bodyIndex, newText)
         }
     }
 
     fun deleteWordElement(bodyIndex: Int) {
-        runWordEdit("Öğe silindi") { file ->
+        runWordEdit(R.string.status_element_deleted) { file ->
             docxEngine.deleteElement(file, bodyIndex)
         }
     }
 
     fun addWordParagraph(text: String, insertAfterBodyIndex: Int? = null) {
         if (text.isBlank()) return
-        runWordEdit("Yeni paragraf eklendi") { file ->
+        runWordEdit(R.string.status_paragraph_added) { file ->
             docxEngine.addParagraph(file, text.trim(), insertAfterBodyIndex)
         }
     }
 
     fun addWordPageBreak() {
-        runWordEdit("Yeni sayfa eklendi", scrollToLastPage = true) { file ->
+        runWordEdit(R.string.status_page_added, scrollToLastPage = true) { file ->
             docxEngine.addPageBreak(file)
         }
     }
 
     fun updateWordTableCell(bodyIndex: Int, rowIndex: Int, colIndex: Int, newText: String) {
-        runWordEdit("Tablo hücresi güncellendi") { file ->
+        runWordEdit(R.string.status_table_cell_updated) { file ->
             docxEngine.updateTableCell(file, bodyIndex, rowIndex, colIndex, newText)
         }
     }
 
     private fun runWordEdit(
-        successMessage: String,
+        @StringRes successMessageId: Int,
         scrollToLastPage: Boolean = false,
         action: (File) -> Result<WordDocumentData>
     ) {
@@ -729,11 +720,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     _currentPage.value = pageCount - 1
                 }
                 markModified()
-                postStatus(successMessage, undoable = snapshot != null)
+                postStatus(str(successMessageId), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus("Word düzenleme hatası: ${err.message}")
+                postStatus(str(R.string.err_word_edit, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -750,36 +741,36 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateExcelCell(sheetIndex: Int, row: Int, col: Int, newValue: String) {
-        runExcelEdit("Hücre güncellendi") { file ->
+        runExcelEdit(R.string.status_cell_updated) { file ->
             xlsxEngine.updateCell(file, sheetIndex, row, col, newValue)
         }
     }
 
     fun addExcelRow(sheetIndex: Int, afterRow: Int) {
-        runExcelEdit("Satır eklendi") { file ->
+        runExcelEdit(R.string.status_row_added) { file ->
             xlsxEngine.addRow(file, sheetIndex, afterRow)
         }
     }
 
     fun deleteExcelRow(sheetIndex: Int, row: Int) {
-        runExcelEdit("Satır silindi") { file ->
+        runExcelEdit(R.string.status_row_deleted) { file ->
             xlsxEngine.deleteRow(file, sheetIndex, row)
         }
     }
 
     fun addExcelColumn(sheetIndex: Int, afterCol: Int) {
-        runExcelEdit("Sütun eklendi") { file ->
+        runExcelEdit(R.string.status_col_added) { file ->
             xlsxEngine.addColumn(file, sheetIndex, afterCol)
         }
     }
 
     fun deleteExcelColumn(sheetIndex: Int, col: Int) {
-        runExcelEdit("Sütun silindi") { file ->
+        runExcelEdit(R.string.status_col_deleted) { file ->
             xlsxEngine.deleteColumn(file, sheetIndex, col)
         }
     }
 
-    private fun runExcelEdit(successMessage: String, action: (File) -> Result<ExcelWorkbookData>) {
+    private fun runExcelEdit(@StringRes successMessageId: Int, action: (File) -> Result<ExcelWorkbookData>) {
         if (_isEditing.value || _isSaving.value) return
         val activeWorkFile = workingFile ?: return
         val activeGen = documentGeneration
@@ -797,11 +788,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _currentPage.value = _activeSheetIndex.value
                 markModified()
-                postStatus(successMessage, undoable = snapshot != null)
+                postStatus(str(successMessageId), undoable = snapshot != null)
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus("Excel düzenleme hatası: ${err.message}")
+                postStatus(str(R.string.err_excel_edit, err.message ?: ""))
             }
             _isEditing.value = false
         }
@@ -882,11 +873,11 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                         _currentPage.value = restoredSheet
                     }
                 }
-                postStatus("Geri alındı")
+                postStatus(str(R.string.status_undone))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                postStatus("Geri alma hatası: ${e.message}")
+                postStatus(str(R.string.err_undo_failed, e.message ?: ""))
             } finally {
                 _isEditing.value = false
             }
@@ -988,24 +979,28 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _loadState.value = PdfLoadState.Idle
     }
 
-    /** Kaydetme/paylaşma için önerilen dosya adı: "<belge adı>_duzenlendi.<uzantı>". */
     fun suggestedFileName(): String {
         val base = documentTitle
             .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
             .trim()
             .take(80)
-            .ifBlank { "Belge" }
-        return "${base}_duzenlendi.${_documentType.value.extension}"
+            .ifBlank { str(R.string.default_doc_name) }
+        val suffix = str(R.string.edited_filename_suffix)
+        return "${base}_${suffix}.${_documentType.value.extension}"
     }
 
     fun saveEditsToDestination(destination: Uri, onSuccess: () -> Unit) {
         val activeWorkFile = workingFile ?: return
         if (_isEditing.value || _isSaving.value) {
-            postStatus("Bir işlem sürüyor, lütfen bekleyin.")
+            postStatus(str(R.string.status_operation_in_progress))
             return
         }
         val revisionAtSave = _revision.value
-        val docDisplayName = _documentType.value.displayName
+        val docDisplayName = when (_documentType.value) {
+            DocumentType.PDF -> str(R.string.doc_type_pdf)
+            DocumentType.DOCX -> str(R.string.doc_type_word)
+            DocumentType.XLSX -> str(R.string.doc_type_excel)
+        }
 
         viewModelScope.launch {
             _isSaving.value = true
@@ -1016,16 +1011,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                         activeWorkFile.inputStream().use { input ->
                             input.copyTo(output)
                         }
-                    } ?: throw IllegalStateException("Kaydedilecek konum açılamadı.")
+                    } ?: throw IllegalStateException(str(R.string.err_save_location))
                     success = true
                 } catch (e: Exception) {
-                    postStatus("Dosya kaydetme hatası: ${e.message}")
+                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
                 }
             }
             _isSaving.value = false
             if (success) {
                 _savedRevision.value = revisionAtSave
-                postStatus("$docDisplayName dosyası başarıyla kaydedildi!")
+                postStatus(str(R.string.status_file_saved, docDisplayName))
                 onSuccess()
             }
         }
@@ -1040,7 +1035,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (_isEditing.value || _isSaving.value) {
-            postStatus("Bir işlem sürüyor, lütfen bekleyin.")
+            postStatus(str(R.string.status_operation_in_progress))
             return
         }
         viewModelScope.launch {

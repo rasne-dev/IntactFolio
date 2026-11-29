@@ -25,9 +25,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.AlignmentGuide
 import dev.rasne.intactfolio.model.PdfTextBlock
 import dev.rasne.intactfolio.model.ViewerMode
@@ -127,13 +129,18 @@ fun PdfPageView(
             // Live-rendered native PDF page
             Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = "PDF Sayfası",
+                contentDescription = stringResource(R.string.cd_pdf_page),
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize()
             )
 
             // Interactive Text Layer: ONLY active and visible in EDIT mode
             if (viewerMode == ViewerMode.EDIT) {
+                val guidePageCenter = stringResource(R.string.guide_page_center)
+                val guideAlignLeft = stringResource(R.string.guide_align_left)
+                val guideAlignCenter = stringResource(R.string.guide_align_center)
+                val guideHorizontalCenter = stringResource(R.string.guide_horizontal_center)
+
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
@@ -208,20 +215,20 @@ fun PdfPageView(
                                         val blockCenterX = candidateNormX + (blockWidthNorm / 2f)
                                         if (Math.abs(blockCenterX - 0.5f) < snapThresholdX) {
                                             candidateNormX = 0.5f - (blockWidthNorm / 2f)
-                                            guides.add(AlignmentGuide(isVertical = true, position = 0.5f, label = "Sayfa Ortası"))
+                                            guides.add(AlignmentGuide(isVertical = true, position = 0.5f, label = guidePageCenter))
                                         } else {
                                             // Check alignment with other blocks
                                             for (other in textBlocks) {
                                                 if (other.id == touchedBlock.id) continue
                                                 if (Math.abs(candidateNormX - other.normalizedBounds.left) < snapThresholdX) {
                                                     candidateNormX = other.normalizedBounds.left
-                                                    guides.add(AlignmentGuide(isVertical = true, position = other.normalizedBounds.left, label = "Sola Hizalı"))
+                                                    guides.add(AlignmentGuide(isVertical = true, position = other.normalizedBounds.left, label = guideAlignLeft))
                                                     break
                                                 }
                                                 val otherCenterX = other.normalizedBounds.left + (other.normalizedBounds.width() / 2f)
                                                 if (Math.abs(blockCenterX - otherCenterX) < snapThresholdX) {
                                                     candidateNormX = otherCenterX - (blockWidthNorm / 2f)
-                                                    guides.add(AlignmentGuide(isVertical = true, position = otherCenterX, label = "Metinle Ortalı"))
+                                                    guides.add(AlignmentGuide(isVertical = true, position = otherCenterX, label = guideAlignCenter))
                                                     break
                                                 }
                                             }
@@ -231,7 +238,7 @@ fun PdfPageView(
                                         val blockCenterY = candidateNormY + (blockHeightNorm / 2f)
                                         if (Math.abs(blockCenterY - 0.5f) < snapThresholdY) {
                                             candidateNormY = 0.5f - (blockHeightNorm / 2f)
-                                            guides.add(AlignmentGuide(isVertical = false, position = 0.5f, label = "Yatay Orta"))
+                                            guides.add(AlignmentGuide(isVertical = false, position = 0.5f, label = guideHorizontalCenter))
                                         }
 
                                         currentNormX = candidateNormX

@@ -43,12 +43,15 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -80,6 +83,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -104,6 +108,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -112,15 +117,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import dev.rasne.intactfolio.R
+import dev.rasne.intactfolio.core.AppLanguage
+import dev.rasne.intactfolio.core.AppThemeMode
 import dev.rasne.intactfolio.model.DocumentType
 import dev.rasne.intactfolio.model.PdfLoadState
 import dev.rasne.intactfolio.model.ViewerMode
 import dev.rasne.intactfolio.ui.components.AddTextDialog
 import dev.rasne.intactfolio.ui.components.ExcelWorkbookView
+import dev.rasne.intactfolio.ui.components.OnboardingScreen
 import dev.rasne.intactfolio.ui.components.PdfPageView
 import dev.rasne.intactfolio.ui.components.TextEditDialog
 import dev.rasne.intactfolio.ui.components.WordDocumentView
 import kotlinx.coroutines.launch
+
+private const val PRIVACY_POLICY_URL = "https://rasne-dev.github.io/IntactFolio/privacy-policy"
 
 private class CreateDocumentWithMime : ActivityResultContract<Pair<String, String>, Uri?>() {
     override fun createIntent(context: Context, input: Pair<String, String>): Intent {
@@ -139,7 +150,14 @@ private class CreateDocumentWithMime : ActivityResultContract<Pair<String, Strin
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(
-    viewModel: PdfViewModel
+    viewModel: PdfViewModel,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    language: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
+    showOnboarding: Boolean,
+    onCompleteOnboarding: () -> Unit,
+    onShowOnboarding: () -> Unit
 ) {
     val context = LocalContext.current
     val loadState by viewModel.loadState.collectAsState()
@@ -163,10 +181,17 @@ fun PdfViewerScreen(
     val statusUndoable by viewModel.statusUndoable.collectAsState()
     val hasUnsavedChanges by viewModel.hasUnsavedChanges.collectAsState()
 
+    if (showOnboarding && loadState is PdfLoadState.Idle) {
+        OnboardingScreen(onFinish = onCompleteOnboarding)
+        return
+    }
+
     var showTextListSheet by remember { mutableStateOf(false) }
     var showAddTextDialog by remember { mutableStateOf(false) }
     var showAddWordParagraphDialog by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
@@ -206,6 +231,7 @@ fun PdfViewerScreen(
         }
     }
 
+    val undoLabel = stringResource(R.string.action_undo)
     LaunchedEffect(statusMessage) {
         val message = statusMessage ?: return@LaunchedEffect
         val offerUndo = statusUndoable && canUndo
@@ -214,12 +240,27 @@ fun PdfViewerScreen(
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
                 message = message,
-                actionLabel = if (offerUndo) "Geri Al" else null,
+                actionLabel = if (offerUndo) undoLabel else null,
                 duration = SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) {
                 viewModel.undoLastEdit()
             }
+        }
+    }
+
+    val docTypeLabel = when (documentType) {
+        DocumentType.PDF -> stringResource(R.string.doc_type_pdf)
+        DocumentType.DOCX -> stringResource(R.string.doc_type_word)
+        DocumentType.XLSX -> stringResource(R.string.doc_type_excel)
+    }
+
+    val openPrivacyPolicy: () -> Unit = {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, context.getString(R.string.error_browser_open), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -232,7 +273,7 @@ fun PdfViewerScreen(
                 navigationIcon = {
                     if (loadState is PdfLoadState.Success) {
                         IconButton(onClick = { requestLeave { viewModel.closeDocument() } }) {
-                            Icon(Icons.Default.Close, contentDescription = "Belgeyi Kapat")
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cd_close_document))
                         }
                     }
                 },
@@ -242,7 +283,7 @@ fun PdfViewerScreen(
                             text = if (loadState is PdfLoadState.Success) {
                                 (loadState as PdfLoadState.Success).title
                             } else {
-                                "IntactFolio"
+                                stringResource(R.string.app_name)
                             },
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium,
@@ -251,13 +292,13 @@ fun PdfViewerScreen(
                         )
                         if (loadState is PdfLoadState.Success) {
                             val subtitle = when {
-                                viewerMode == ViewerMode.EDIT -> "Düzenleme Modu • ${documentType.displayName}"
-                                documentType == DocumentType.PDF -> "Sayfa ${currentPage + 1} / $totalPages"
-                                documentType == DocumentType.DOCX -> "Word • Sayfa ${currentPage + 1} / $totalPages"
+                                viewerMode == ViewerMode.EDIT -> stringResource(R.string.mode_edit_badge, docTypeLabel)
+                                documentType == DocumentType.PDF -> stringResource(R.string.page_indicator, currentPage + 1, totalPages)
+                                documentType == DocumentType.DOCX -> stringResource(R.string.word_page_indicator, currentPage + 1, totalPages)
                                 documentType == DocumentType.XLSX -> {
                                     val sheetName = excelWorkbook?.sheets?.getOrNull(activeSheetIndex)?.name
-                                        ?: "Sayfa ${activeSheetIndex + 1}"
-                                    "Excel • $sheetName"
+                                        ?: stringResource(R.string.sheet_fallback_name, activeSheetIndex + 1)
+                                    stringResource(R.string.excel_sheet_indicator, sheetName)
                                 }
                                 else -> ""
                             }
@@ -282,7 +323,7 @@ fun PdfViewerScreen(
                                 onClick = { viewModel.undoLastEdit() },
                                 enabled = !isEditing && !isPageLoading
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Geri Al")
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = stringResource(R.string.cd_undo))
                             }
                         }
 
@@ -306,7 +347,7 @@ fun PdfViewerScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (viewerMode == ViewerMode.EDIT) "Oku" else "Düzenle",
+                                text = stringResource(if (viewerMode == ViewerMode.EDIT) R.string.mode_read else R.string.mode_edit),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -317,10 +358,10 @@ fun PdfViewerScreen(
                             IconButton(onClick = { menuExpanded = true }) {
                                 if (editCount > 0) {
                                     BadgedBox(badge = { Badge { Text("$editCount") } }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Daha Fazla")
+                                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more_options))
                                     }
                                 } else {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Daha Fazla")
+                                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more_options))
                                 }
                             }
                             DropdownMenu(
@@ -328,7 +369,7 @@ fun PdfViewerScreen(
                                 onDismissRequest = { menuExpanded = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Başka Belge Aç") },
+                                    text = { Text(stringResource(R.string.menu_open_another)) },
                                     leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
                                     onClick = {
                                         menuExpanded = false
@@ -341,7 +382,7 @@ fun PdfViewerScreen(
                                     when (documentType) {
                                         DocumentType.PDF -> {
                                             DropdownMenuItem(
-                                                text = { Text("Yeni Metin Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_text)) },
                                                 leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -350,7 +391,7 @@ fun PdfViewerScreen(
                                                 enabled = !isEditing && !isSaving
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Yeni Sayfa Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_page)) },
                                                 leadingIcon = { Icon(Icons.Default.PostAdd, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -359,7 +400,7 @@ fun PdfViewerScreen(
                                                 enabled = !isEditing && !isSaving && !isPageLoading
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Sayfadaki Metinler") },
+                                                text = { Text(stringResource(R.string.menu_page_texts)) },
                                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -369,7 +410,7 @@ fun PdfViewerScreen(
                                         }
                                         DocumentType.DOCX -> {
                                             DropdownMenuItem(
-                                                text = { Text("Yeni Paragraf Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_paragraph)) },
                                                 leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -378,7 +419,7 @@ fun PdfViewerScreen(
                                                 enabled = !isEditing && !isSaving
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Yeni Sayfa Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_page)) },
                                                 leadingIcon = { Icon(Icons.Default.PostAdd, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -392,7 +433,7 @@ fun PdfViewerScreen(
                                             val lastDataRow = activeSheet?.cells?.keys?.maxOfOrNull { it.first } ?: 1
                                             val lastDataCol = activeSheet?.cells?.keys?.maxOfOrNull { it.second } ?: 0
                                             DropdownMenuItem(
-                                                text = { Text("Sona Satır Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_row_end)) },
                                                 leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -401,7 +442,7 @@ fun PdfViewerScreen(
                                                 enabled = !isEditing && !isSaving
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Sona Sütun Ekle") },
+                                                text = { Text(stringResource(R.string.menu_add_col_end)) },
                                                 leadingIcon = { Icon(Icons.Default.GridOn, contentDescription = null) },
                                                 onClick = {
                                                     menuExpanded = false
@@ -413,7 +454,7 @@ fun PdfViewerScreen(
                                     }
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("Cihaza Kaydet") },
+                                    text = { Text(stringResource(R.string.menu_save_device)) },
                                     leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
                                     onClick = {
                                         menuExpanded = false
@@ -422,7 +463,7 @@ fun PdfViewerScreen(
                                     enabled = !isEditing && !isSaving
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Paylaş") },
+                                    text = { Text(stringResource(R.string.menu_share)) },
                                     leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                                     onClick = {
                                         menuExpanded = false
@@ -439,12 +480,25 @@ fun PdfViewerScreen(
                                                         putExtra(Intent.EXTRA_STREAM, uri)
                                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
-                                                    context.startActivity(Intent.createChooser(shareIntent, "Belge Paylaş"))
+                                                    context.startActivity(
+                                                        Intent.createChooser(
+                                                            shareIntent,
+                                                            context.getString(R.string.share_chooser_title)
+                                                        )
+                                                    )
                                                 } catch (_: Exception) {
-                                                    Toast.makeText(context, "Paylaşım başlatılamadı.", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.error_share_start),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
                                                 }
                                             } else {
-                                                Toast.makeText(context, "Paylaşılacak dosya bulunamadı.", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.error_share_missing),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
                                         }
                                     },
@@ -452,26 +506,77 @@ fun PdfViewerScreen(
                                 )
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text("Gizlilik Politikası") },
+                                    text = { Text(stringResource(R.string.menu_theme)) },
+                                    leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showThemeDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_language)) },
+                                    leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showLanguageDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_privacy_policy)) },
                                     leadingIcon = { Icon(Icons.Default.PrivacyTip, contentDescription = null) },
                                     onClick = {
                                         menuExpanded = false
-                                        try {
-                                            val intent = Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse("https://rasne-dev.github.io/IntactPDF/privacy-policy")
-                                            )
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {
-                                            Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
-                                        }
+                                        openPrivacyPolicy()
                                     }
                                 )
                             }
                         }
                     } else {
                         IconButton(onClick = { filePicker.launch(DocumentType.supportedMimeTypes) }) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = "Belge Aç")
+                            Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.cd_open_document))
+                        }
+                        var homeMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { homeMenuExpanded = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more_options))
+                            }
+                            DropdownMenu(
+                                expanded = homeMenuExpanded,
+                                onDismissRequest = { homeMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_theme)) },
+                                    leadingIcon = { Icon(Icons.Default.DarkMode, contentDescription = null) },
+                                    onClick = {
+                                        homeMenuExpanded = false
+                                        showThemeDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_language)) },
+                                    leadingIcon = { Icon(Icons.Default.Language, contentDescription = null) },
+                                    onClick = {
+                                        homeMenuExpanded = false
+                                        showLanguageDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.home_show_intro)) },
+                                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                    onClick = {
+                                        homeMenuExpanded = false
+                                        onShowOnboarding()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_privacy_policy)) },
+                                    leadingIcon = { Icon(Icons.Default.PrivacyTip, contentDescription = null) },
+                                    onClick = {
+                                        homeMenuExpanded = false
+                                        openPrivacyPolicy()
+                                    }
+                                )
+                            }
                         }
                     }
                 },
@@ -487,7 +592,7 @@ fun PdfViewerScreen(
                         ExtendedFloatingActionButton(
                             onClick = { showAddTextDialog = true },
                             icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                            text = { Text("Metin Ekle") },
+                            text = { Text(stringResource(R.string.fab_add_text)) },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
@@ -496,7 +601,7 @@ fun PdfViewerScreen(
                         ExtendedFloatingActionButton(
                             onClick = { showAddWordParagraphDialog = true },
                             icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                            text = { Text("Paragraf Ekle") },
+                            text = { Text(stringResource(R.string.fab_add_paragraph)) },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
@@ -526,7 +631,7 @@ fun PdfViewerScreen(
                                         onClick = { viewModel.setPage(currentPage - 1) },
                                         enabled = currentPage > 0 && !isPageLoading && !isEditing
                                     ) {
-                                        Icon(Icons.Default.ChevronLeft, contentDescription = "Önceki Sayfa")
+                                        Icon(Icons.Default.ChevronLeft, contentDescription = stringResource(R.string.cd_prev_page))
                                     }
 
                                     TextButton(
@@ -545,7 +650,7 @@ fun PdfViewerScreen(
                                         onClick = { viewModel.setPage(currentPage + 1) },
                                         enabled = currentPage < totalPages - 1 && !isPageLoading && !isEditing
                                     ) {
-                                        Icon(Icons.Default.ChevronRight, contentDescription = "Sonraki Sayfa")
+                                        Icon(Icons.Default.ChevronRight, contentDescription = stringResource(R.string.cd_next_page))
                                     }
                                 }
 
@@ -557,7 +662,7 @@ fun PdfViewerScreen(
                                     ) {
                                         Icon(Icons.Default.PostAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Sayfa Ekle", fontSize = 12.sp)
+                                        Text(stringResource(R.string.btn_add_page), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -576,7 +681,7 @@ fun PdfViewerScreen(
                                         onClick = { viewModel.setPage(currentPage - 1) },
                                         enabled = currentPage > 0 && !isEditing
                                     ) {
-                                        Icon(Icons.Default.ChevronLeft, contentDescription = "Önceki Sayfa")
+                                        Icon(Icons.Default.ChevronLeft, contentDescription = stringResource(R.string.cd_prev_page))
                                     }
 
                                     TextButton(
@@ -595,7 +700,7 @@ fun PdfViewerScreen(
                                         onClick = { viewModel.setPage(currentPage + 1) },
                                         enabled = currentPage < totalPages - 1 && !isEditing
                                     ) {
-                                        Icon(Icons.Default.ChevronRight, contentDescription = "Sonraki Sayfa")
+                                        Icon(Icons.Default.ChevronRight, contentDescription = stringResource(R.string.cd_next_page))
                                     }
                                 }
 
@@ -607,7 +712,7 @@ fun PdfViewerScreen(
                                     ) {
                                         Icon(Icons.Default.PostAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Sayfa Ekle", fontSize = 12.sp)
+                                        Text(stringResource(R.string.btn_add_page), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -626,7 +731,7 @@ fun PdfViewerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Sayfa ${activeSheetIndex + 1} / $sheetsCount",
+                                    text = stringResource(R.string.sheet_counter, activeSheetIndex + 1, sheetsCount),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -637,14 +742,14 @@ fun PdfViewerScreen(
                                             enabled = !isEditing,
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
-                                            Text("+ Satır", fontSize = 12.sp)
+                                            Text(stringResource(R.string.btn_add_row_short), fontSize = 12.sp)
                                         }
                                         FilledTonalButton(
                                             onClick = { viewModel.addExcelColumn(activeSheetIndex, lastDataCol) },
                                             enabled = !isEditing,
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
-                                            Text("+ Sütun", fontSize = 12.sp)
+                                            Text(stringResource(R.string.btn_add_col_short), fontSize = 12.sp)
                                         }
                                     }
                                 }
@@ -669,17 +774,7 @@ fun PdfViewerScreen(
                         onLoadSamplePdf = { viewModel.loadSamplePdf() },
                         onLoadSampleDocx = { viewModel.loadSampleDocx() },
                         onLoadSampleXlsx = { viewModel.loadSampleXlsx() },
-                        onOpenPrivacyPolicy = {
-                            try {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://rasne-dev.github.io/IntactPDF/privacy-policy")
-                                )
-                                context.startActivity(intent)
-                            } catch (_: Exception) {
-                                Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        onOpenPrivacyPolicy = openPrivacyPolicy
                     )
                 }
 
@@ -689,7 +784,7 @@ fun PdfViewerScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator()
-                        Text("Belge İşleniyor...", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.loading_document), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
 
@@ -713,10 +808,10 @@ fun PdfViewerScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { viewModel.closeDocument() }) {
-                                Text("Ana Sayfaya Dön")
+                                Text(stringResource(R.string.btn_go_home))
                             }
                             Button(onClick = { filePicker.launch(DocumentType.supportedMimeTypes) }) {
-                                Text("Farklı Dosya Aç")
+                                Text(stringResource(R.string.btn_open_different))
                             }
                         }
                     }
@@ -725,11 +820,13 @@ fun PdfViewerScreen(
                 is PdfLoadState.Success -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         AnimatedVisibility(visible = viewerMode == ViewerMode.EDIT) {
-                            val hintText = when (documentType) {
-                                DocumentType.PDF -> "Düzenlemek için dokunun, taşımak için sürükleyin"
-                                DocumentType.DOCX -> "Düzenlemek veya silmek için paragrafa ya da tablo hücresine dokunun"
-                                DocumentType.XLSX -> "Düzenlemek, formül yazmak veya satır/sütun eklemek için hücreye dokunun"
-                            }
+                            val hintText = stringResource(
+                                when (documentType) {
+                                    DocumentType.PDF -> R.string.hint_edit_pdf
+                                    DocumentType.DOCX -> R.string.hint_edit_docx
+                                    DocumentType.XLSX -> R.string.hint_edit_xlsx
+                                }
+                            )
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.fillMaxWidth()
@@ -766,7 +863,7 @@ fun PdfViewerScreen(
                             Column {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 Text(
-                                    text = "Sayfa hazırlanıyor…",
+                                    text = stringResource(R.string.page_preparing),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -859,7 +956,7 @@ fun PdfViewerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                Text("${documentType.displayName} kaydediliyor...")
+                                Text(stringResource(R.string.saving_document, docTypeLabel))
                             }
                         }
                     }
@@ -868,12 +965,98 @@ fun PdfViewerScreen(
         }
     }
 
+    if (showThemeDialog) {
+        val options = listOf(
+            AppThemeMode.SYSTEM to stringResource(R.string.theme_system),
+            AppThemeMode.LIGHT to stringResource(R.string.theme_light),
+            AppThemeMode.DARK to stringResource(R.string.theme_dark)
+        )
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text(stringResource(R.string.theme_dialog_title)) },
+            text = {
+                Column {
+                    options.forEach { (mode, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            RadioButton(
+                                selected = themeMode == mode,
+                                onClick = {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
+    }
+
+    if (showLanguageDialog) {
+        val options = listOf(
+            AppLanguage.SYSTEM to stringResource(R.string.language_system),
+            AppLanguage.TURKISH to stringResource(R.string.language_turkish),
+            AppLanguage.ENGLISH to stringResource(R.string.language_english)
+        )
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            title = { Text(stringResource(R.string.language_dialog_title)) },
+            text = {
+                Column {
+                    options.forEach { (lang, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showLanguageDialog = false
+                                    onLanguageChange(lang)
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            RadioButton(
+                                selected = language == lang,
+                                onClick = {
+                                    showLanguageDialog = false
+                                    onLanguageChange(lang)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
+    }
+
     pendingLeaveAction?.let { leaveAction ->
         AlertDialog(
             onDismissRequest = { pendingLeaveAction = null },
             icon = { Icon(Icons.Default.Warning, contentDescription = null) },
-            title = { Text("Kaydedilmemiş değişiklikler") },
-            text = { Text("Bu belgede kaydedilmemiş düzenlemeler var. Kaydetmeden devam ederseniz kaybolacaklar.") },
+            title = { Text(stringResource(R.string.dialog_unsaved_title)) },
+            text = { Text(stringResource(R.string.dialog_unsaved_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -881,18 +1064,20 @@ fun PdfViewerScreen(
                         afterSaveAction = leaveAction
                         saveFileLauncher.launch(documentType.mimeType to viewModel.suggestedFileName())
                     }
-                ) { Text("Kaydet") }
+                ) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { pendingLeaveAction = null }) { Text("Vazgeç") }
+                    TextButton(onClick = { pendingLeaveAction = null }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                     TextButton(
                         onClick = {
                             pendingLeaveAction = null
                             leaveAction()
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) { Text("Kaydetmeden Devam Et") }
+                    ) { Text(stringResource(R.string.action_discard_continue)) }
                 }
             }
         )
@@ -914,12 +1099,12 @@ fun PdfViewerScreen(
         }
         AlertDialog(
             onDismissRequest = { showGoToPageDialog = false },
-            title = { Text("Sayfaya Git") },
+            title = { Text(stringResource(R.string.dialog_goto_page_title)) },
             text = {
                 OutlinedTextField(
                     value = pageInput,
                     onValueChange = { pageInput = it.filter(Char::isDigit).take(6) },
-                    label = { Text("Sayfa numarası (1–$totalPages)") },
+                    label = { Text(stringResource(R.string.dialog_goto_page_label, totalPages)) },
                     singleLine = true,
                     isError = pageInput.isNotEmpty() && !isValidPage,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
@@ -928,10 +1113,14 @@ fun PdfViewerScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { goToPage() }, enabled = isValidPage) { Text("Git") }
+                TextButton(onClick = { goToPage() }, enabled = isValidPage) {
+                    Text(stringResource(R.string.action_go))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showGoToPageDialog = false }) { Text("Vazgeç") }
+                TextButton(onClick = { showGoToPageDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -964,12 +1153,12 @@ fun PdfViewerScreen(
         }
         AlertDialog(
             onDismissRequest = { showAddWordParagraphDialog = false },
-            title = { Text("Yeni Paragraf Ekle") },
+            title = { Text(stringResource(R.string.dialog_add_paragraph_title)) },
             text = {
                 OutlinedTextField(
                     value = paragraphInput,
                     onValueChange = { paragraphInput = it },
-                    label = { Text("Paragraf metni") },
+                    label = { Text(stringResource(R.string.dialog_add_paragraph_label)) },
                     minLines = 3,
                     maxLines = 8,
                     modifier = Modifier
@@ -984,10 +1173,12 @@ fun PdfViewerScreen(
                         viewModel.addWordParagraph(paragraphInput)
                     },
                     enabled = paragraphInput.isNotBlank()
-                ) { Text("Ekle") }
+                ) { Text(stringResource(R.string.action_add)) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddWordParagraphDialog = false }) { Text("Vazgeç") }
+                TextButton(onClick = { showAddWordParagraphDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -1002,7 +1193,7 @@ fun PdfViewerScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Sayfadaki Metinler (${textBlocks.size})",
+                    text = stringResource(R.string.sheet_page_texts_title, textBlocks.size),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 12.dp)
@@ -1010,7 +1201,7 @@ fun PdfViewerScreen(
 
                 if (textBlocks.isEmpty()) {
                     Text(
-                        text = "Bu sayfada algılanan metin bulunamadı.",
+                        text = stringResource(R.string.sheet_page_texts_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 16.dp)
@@ -1047,7 +1238,7 @@ fun PdfViewerScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Icon(
                                         Icons.Default.Edit,
-                                        contentDescription = "Düzenle",
+                                        contentDescription = stringResource(R.string.cd_edit),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1083,149 +1274,166 @@ private fun WelcomeHomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(80.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Description,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-            text = "IntactFolio",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = "PDF, Word (.docx) ve Excel (.xlsx) belgelerini sayfa düzenini bozmadan görüntüleyin ve düzenleyin.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Button(
-            onClick = onOpenFile,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Icon(Icons.Default.FolderOpen, contentDescription = null)
-            Spacer(modifier = Modifier.width(10.dp))
-            Text("Belge Seç (PDF, Word, Excel)", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = "Örnek belgeleri incele",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = onLoadSamplePdf,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(76.dp)
             ) {
-                Icon(Icons.Default.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("PDF", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = onLoadSampleDocx,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Word", fontSize = 13.sp, maxLines = 1, softWrap = false)
-            }
-            OutlinedButton(
-                onClick = onLoadSampleXlsx,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp)
-            ) {
-                Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Excel", fontSize = 13.sp, maxLines = 1, softWrap = false)
-            }
-        }
 
-        Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                FeatureRow(
-                    icon = Icons.Default.Visibility,
-                    text = "PDF, Word (.docx) ve Excel (.xlsx) dosyalarını çevrimdışı açın"
-                )
-                FeatureRow(
-                    icon = Icons.Default.TouchApp,
-                    text = "Düzenleme modunda metinlere, paragraflara veya hücrelere dokunun"
-                )
-                FeatureRow(
-                    icon = Icons.Default.SaveAlt,
-                    text = "Değişiklikleri orijinal formatında kaydedin veya paylaşın"
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        TextButton(
-            onClick = onOpenPrivacyPolicy
-        ) {
-            Icon(
-                imageVector = Icons.Default.PrivacyTip,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Gizlilik Politikası",
-                style = MaterialTheme.typography.bodySmall,
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.tertiaryContainer
+            ) {
+                Text(
+                    text = stringResource(R.string.home_badge),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.home_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            Spacer(modifier = Modifier.height(26.dp))
+
+            Button(
+                onClick = onOpenFile,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null)
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.home_pick_document),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = stringResource(R.string.home_try_samples),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onLoadSamplePdf,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Icon(Icons.Default.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_pdf), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = onLoadSampleDocx,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_word), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = onLoadSampleXlsx,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.doc_type_excel), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FeatureRow(
+                        icon = Icons.Default.Visibility,
+                        text = stringResource(R.string.home_feature_offline)
+                    )
+                    FeatureRow(
+                        icon = Icons.Default.TouchApp,
+                        text = stringResource(R.string.home_feature_edit)
+                    )
+                    FeatureRow(
+                        icon = Icons.Default.SaveAlt,
+                        text = stringResource(R.string.home_feature_save)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            TextButton(onClick = onOpenPrivacyPolicy) {
+                Icon(
+                    imageVector = Icons.Default.PrivacyTip,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.menu_privacy_policy),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

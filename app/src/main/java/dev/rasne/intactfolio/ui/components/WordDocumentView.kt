@@ -45,11 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.ViewerMode
 import dev.rasne.intactfolio.model.WordDocumentData
 import dev.rasne.intactfolio.model.WordElement
@@ -174,12 +176,19 @@ fun WordDocumentView(
         }
         AlertDialog(
             onDismissRequest = { editingParagraph = null },
-            title = { Text(if (para.isHeading) "Başlığı Düzenle" else "Paragrafı Düzenle") },
+            title = {
+                Text(
+                    stringResource(
+                        if (para.isHeading) R.string.dialog_edit_heading_title
+                        else R.string.dialog_edit_paragraph_title
+                    )
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = textInput,
                     onValueChange = { textInput = it },
-                    label = { Text("Metin") },
+                    label = { Text(stringResource(R.string.label_text)) },
                     minLines = 3,
                     maxLines = 8,
                     modifier = Modifier
@@ -196,7 +205,7 @@ fun WordDocumentView(
                         }
                     }
                 ) {
-                    Text("Kaydet")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
@@ -210,10 +219,10 @@ fun WordDocumentView(
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sil")
+                        Text(stringResource(R.string.action_delete))
                     }
                     TextButton(onClick = { editingParagraph = null }) {
-                        Text("Vazgeç")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             }
@@ -228,12 +237,20 @@ fun WordDocumentView(
         }
         AlertDialog(
             onDismissRequest = { editingTableCell = null },
-            title = { Text("Tablo Hücresini Düzenle (${target.rowIndex + 1}. satır, ${target.colIndex + 1}. sütun)") },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.dialog_edit_table_cell_title,
+                        target.rowIndex + 1,
+                        target.colIndex + 1
+                    )
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = cellInput,
                     onValueChange = { cellInput = it },
-                    label = { Text("Hücre içeriği") },
+                    label = { Text(stringResource(R.string.label_cell_content)) },
                     minLines = 2,
                     maxLines = 6,
                     modifier = Modifier
@@ -250,12 +267,12 @@ fun WordDocumentView(
                         }
                     }
                 ) {
-                    Text("Kaydet")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { editingTableCell = null }) {
-                    Text("Vazgeç")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -299,11 +316,10 @@ private fun WordPageSheet(
             ) {
                 if (page.elements.isEmpty()) {
                     Text(
-                        text = if (isEditMode) {
-                            "(Boş sayfa — alttan yeni paragraf ekleyebilirsiniz)"
-                        } else {
-                            "(Boş sayfa)"
-                        },
+                        text = stringResource(
+                            if (isEditMode) R.string.word_empty_page_edit
+                            else R.string.word_empty_page
+                        ),
                         fontSize = 13.sp,
                         color = PaperMutedInk
                     )
@@ -332,7 +348,7 @@ private fun WordPageSheet(
             }
 
             Text(
-                text = "Sayfa ${page.pageNumber} / $totalPages",
+                text = stringResource(R.string.word_page_footer, page.pageNumber, totalPages),
                 fontSize = 11.sp,
                 color = PaperMutedInk,
                 modifier = Modifier.align(Alignment.BottomEnd)
@@ -386,7 +402,7 @@ private fun WordPageParagraphItem(
             )
     ) {
         Text(
-            text = if (isBlankLine) "(Boş paragraf — düzenlemek için dokunun)" else paragraph.text,
+            text = if (isBlankLine) stringResource(R.string.word_blank_paragraph_edit) else paragraph.text,
             fontSize = fontSize,
             fontWeight = if (paragraph.isBold || paragraph.isHeading) FontWeight.Bold else FontWeight.Normal,
             lineHeight = (fontSize.value * 1.45f).sp,

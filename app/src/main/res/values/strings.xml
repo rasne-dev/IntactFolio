@@ -1,3 +1,208 @@
 <resources>
     <string name="app_name">IntactFolio</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_start">Get Started</string>
+    <string name="onboarding_badge_free">100% Free • Ad-Free • Offline</string>
+    <string name="onboarding_slide1_title">Free, Ad-Free &amp; Private</string>
+    <string name="onboarding_slide1_desc">IntactFolio works 100% offline with zero internet permission. No ads, no accounts, and no data ever leaves your device.</string>
+    <string name="onboarding_slide2_title">PDF, Word &amp; Excel in One App</string>
+    <string name="onboarding_slide2_desc">View PDFs, read Word (.docx) documents page by page like on desktop, and browse multi-sheet Excel (.xlsx) workbooks.</string>
+    <string name="onboarding_slide3_title">Edit Without Breaking Layout</string>
+    <string name="onboarding_slide3_desc">Edit text, paragraphs, tables, and spreadsheet cells with multi-step undo, then save in the original format.</string>
+
+    <!-- Theme & Language -->
+    <string name="menu_theme">Theme</string>
+    <string name="menu_language">Language</string>
+    <string name="theme_dialog_title">App Theme</string>
+    <string name="theme_system">Automatic (Follow Device)</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="language_dialog_title">App Language</string>
+    <string name="language_system">Automatic (Follow Device)</string>
+    <string name="language_turkish">Türkçe</string>
+    <string name="language_english">English</string>
+    <string name="action_close">Close</string>
+
+    <!-- Document types -->
+    <string name="doc_type_pdf">PDF</string>
+    <string name="doc_type_word">Word</string>
+    <string name="doc_type_excel">Excel</string>
+
+    <!-- TopBar & Navigation -->
+    <string name="cd_close_document">Close Document</string>
+    <string name="cd_undo">Undo</string>
+    <string name="cd_open_document">Open Document</string>
+    <string name="cd_more_options">More Options</string>
+    <string name="cd_prev_page">Previous Page</string>
+    <string name="cd_next_page">Next Page</string>
+    <string name="mode_edit_badge">Edit Mode • %1$s</string>
+    <string name="page_indicator">Page %1$d / %2$d</string>
+    <string name="word_page_indicator">Word • Page %1$d / %2$d</string>
+    <string name="excel_sheet_indicator">Excel • %1$s</string>
+    <string name="sheet_fallback_name">Sheet %1$d</string>
+    <string name="mode_read">Read</string>
+    <string name="mode_edit">Edit</string>
+
+    <!-- Menus & Actions -->
+    <string name="menu_open_another">Open Another Document</string>
+    <string name="menu_add_text">Add New Text</string>
+    <string name="menu_add_page">Add New Page</string>
+    <string name="menu_page_texts">Texts on Page</string>
+    <string name="menu_add_paragraph">Add New Paragraph</string>
+    <string name="menu_add_row_end">Add Row at End</string>
+    <string name="menu_add_col_end">Add Column at End</string>
+    <string name="menu_save_device">Save to Device</string>
+    <string name="menu_share">Share</string>
+    <string name="menu_privacy_policy">Privacy Policy</string>
+    <string name="share_chooser_title">Share Document</string>
+    <string name="error_share_start">Could not start sharing.</string>
+    <string name="error_share_missing">No file found to share.</string>
+    <string name="error_browser_open">Could not open browser.</string>
+
+    <!-- FAB & BottomBar -->
+    <string name="fab_add_text">Add Text</string>
+    <string name="fab_add_paragraph">Add Paragraph</string>
+    <string name="btn_add_page">Add Page</string>
+    <string name="btn_add_row_short">+ Row</string>
+    <string name="btn_add_col_short">+ Col</string>
+    <string name="sheet_counter">Sheet %1$d / %2$d</string>
+
+    <!-- Home Screen -->
+    <string name="home_subtitle">View and edit PDF, Word (.docx), and Excel (.xlsx) documents without breaking page layout.</string>
+    <string name="home_badge">Free • Ad-Free • 100% Offline</string>
+    <string name="home_pick_document">Choose Document (PDF, Word, Excel)</string>
+    <string name="home_try_samples">Explore sample documents</string>
+    <string name="home_feature_offline">Open PDF, Word (.docx), and Excel (.xlsx) files offline</string>
+    <string name="home_feature_edit">Tap text blocks, paragraphs, or cells in Edit mode</string>
+    <string name="home_feature_save">Save or share changes in the original format</string>
+    <string name="home_show_intro">View Intro</string>
+
+    <!-- Loading / Saving / Error / Banners -->
+    <string name="loading_document">Processing Document…</string>
+    <string name="saving_document">Saving %1$s…</string>
+    <string name="page_preparing">Preparing page…</string>
+    <string name="btn_go_home">Back to Home</string>
+    <string name="btn_open_different">Open Another File</string>
+    <string name="hint_edit_pdf">Tap to edit, drag to move</string>
+    <string name="hint_edit_docx">Tap a paragraph or table cell to edit or delete</string>
+    <string name="hint_edit_xlsx">Tap a cell to edit, add a formula, or insert rows/columns</string>
+
+    <!-- Common Dialogs -->
+    <string name="dialog_unsaved_title">Unsaved changes</string>
+    <string name="dialog_unsaved_body">This document has unsaved edits. If you continue without saving, they will be lost.</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_discard_continue">Discard &amp; Continue</string>
+    <string name="dialog_goto_page_title">Go to Page</string>
+    <string name="dialog_goto_page_label">Page number (1–%1$d)</string>
+    <string name="action_go">Go</string>
+    <string name="dialog_add_paragraph_title">Add New Paragraph</string>
+    <string name="dialog_add_paragraph_label">Paragraph text</string>
+    <string name="action_add">Add</string>
+    <string name="sheet_page_texts_title">Texts on Page (%1$d)</string>
+    <string name="sheet_page_texts_empty">No text blocks detected on this page.</string>
+    <string name="cd_edit">Edit</string>
+
+    <!-- TextEditDialog -->
+    <string name="dialog_edit_text_title">Edit Text</string>
+    <string name="label_current_text">Current Text:</string>
+    <string name="label_new_text">New Text</string>
+    <string name="hint_edit_pdf_direct">Changes are applied directly to the PDF page.</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_apply">Apply</string>
+    <string name="dialog_delete_text_title">Delete text?</string>
+    <string name="dialog_delete_text_body">The text is covered with a white box on the page; this action can be undone.\n\nNote: Text is visually hidden rather than permanently removed from the PDF stream. Keep this in mind before sharing sensitive documents.</string>
+
+    <!-- AddTextDialog -->
+    <string name="dialog_add_text_title">Add New Text</string>
+    <string name="label_text_content">Text Content</string>
+    <string name="placeholder_text_content">Enter the text you want to add…</string>
+    <string name="label_font_size">Font Size:</string>
+    <string name="unit_pt">%1$d pt</string>
+    <string name="size_small">Small</string>
+    <string name="size_normal">Normal</string>
+    <string name="size_large">Large</string>
+    <string name="size_heading">Heading</string>
+    <string name="hint_drag_text">You can drag the added text anywhere on the page.</string>
+
+    <!-- PdfPageView -->
+    <string name="cd_pdf_page">PDF Page</string>
+    <string name="guide_page_center">Page Center</string>
+    <string name="guide_align_left">Align Left</string>
+    <string name="guide_align_center">Center Aligned</string>
+    <string name="guide_horizontal_center">Horizontal Center</string>
+
+    <!-- WordDocumentView -->
+    <string name="word_empty_page_edit">(Empty page — add a paragraph from the menu below)</string>
+    <string name="word_empty_page">(Empty page)</string>
+    <string name="word_page_footer">Page %1$d / %2$d</string>
+    <string name="word_blank_paragraph_edit">(Empty paragraph — tap to edit)</string>
+    <string name="dialog_edit_heading_title">Edit Heading</string>
+    <string name="dialog_edit_paragraph_title">Edit Paragraph</string>
+    <string name="label_text">Text</string>
+    <string name="dialog_edit_table_cell_title">Edit Table Cell (Row %1$d, Col %2$d)</string>
+    <string name="label_cell_content">Cell content</string>
+
+    <!-- ExcelWorkbookView -->
+    <string name="excel_select_cell_hint">Tap any cell in the sheet to select it</string>
+    <string name="excel_empty_cell">(Empty cell)</string>
+    <string name="cd_edit_selected_cell">Edit Selected Cell</string>
+    <string name="dialog_edit_cell_title">Edit Cell (%1$s)</string>
+    <string name="label_cell_value_or_formula">Value or formula (=SUM(…))</string>
+    <string name="label_row_col_actions">Row and Column Actions</string>
+    <string name="btn_add_row">Add Row</string>
+    <string name="btn_delete_row">Delete Row</string>
+    <string name="btn_add_col">Add Column</string>
+    <string name="btn_delete_col">Delete Column</string>
+    <string name="action_clear">Clear</string>
+
+    <!-- ViewModel Status & Errors -->
+    <string name="sample_pdf_title">Sample PDF Document</string>
+    <string name="sample_docx_title">Sample Word Document</string>
+    <string name="sample_xlsx_title">Sample Excel Workbook</string>
+    <string name="err_sample_pdf">Could not create sample PDF: %1$s</string>
+    <string name="err_sample_docx">Could not create sample Word document: %1$s</string>
+    <string name="err_sample_xlsx">Could not create sample Excel workbook: %1$s</string>
+    <string name="err_file_unreadable">Could not read the file. Please try another file.</string>
+    <string name="err_file_empty">File is empty. Please choose a valid document.</string>
+    <string name="err_unsupported_format">Unsupported file format. Only PDF, Word (.docx), and Excel (.xlsx) files are supported.</string>
+    <string name="err_password_protected">This document is password-protected. Password-protected files are not supported yet.</string>
+    <string name="err_file_not_found">File not found or permission denied.</string>
+    <string name="err_file_corrupt">Could not read the document. The file may be corrupted or unsupported.</string>
+    <string name="err_open_generic">Could not open file: %1$s</string>
+    <string name="err_pdf_no_pages">Could not read the PDF file or no pages found.</string>
+    <string name="err_page_oom">Could not render page (low memory).</string>
+    <string name="err_page_load">Could not load page: %1$s</string>
+    <string name="status_text_deleted">Text deleted</string>
+    <string name="status_text_updated">Text updated</string>
+    <string name="err_edit_failed">Edit failed: %1$s</string>
+    <string name="status_text_added">New text added</string>
+    <string name="err_add_text_failed">Failed to add text: %1$s</string>
+    <string name="status_text_moved">Text moved</string>
+    <string name="err_move_text_failed">Failed to move text: %1$s</string>
+    <string name="status_page_added">New page added</string>
+    <string name="err_add_page_failed">Failed to add page: %1$s</string>
+    <string name="status_paragraph_updated">Paragraph updated</string>
+    <string name="status_element_deleted">Element deleted</string>
+    <string name="status_paragraph_added">New paragraph added</string>
+    <string name="status_table_cell_updated">Table cell updated</string>
+    <string name="err_word_edit">Word edit failed: %1$s</string>
+    <string name="status_cell_updated">Cell updated</string>
+    <string name="status_row_added">Row added</string>
+    <string name="status_row_deleted">Row deleted</string>
+    <string name="status_col_added">Column added</string>
+    <string name="status_col_deleted">Column deleted</string>
+    <string name="err_excel_edit">Excel edit failed: %1$s</string>
+    <string name="status_undone">Undone</string>
+    <string name="err_undo_failed">Undo failed: %1$s</string>
+    <string name="status_operation_in_progress">An operation is in progress, please wait.</string>
+    <string name="err_save_location">Could not open destination for saving.</string>
+    <string name="err_save_failed">Failed to save file: %1$s</string>
+    <string name="status_file_saved">%1$s file saved successfully!</string>
+    <string name="default_doc_name">Document</string>
+    <string name="edited_filename_suffix">edited</string>
+    <string name="action_undo">Undo</string>
 </resources>

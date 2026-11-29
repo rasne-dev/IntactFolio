@@ -14,10 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.PdfTextBlock
 
 @Composable
@@ -26,7 +28,6 @@ fun TextEditDialog(
     onDismiss: () -> Unit,
     onSaveEdit: (newText: String, isRemoved: Boolean) -> Unit
 ) {
-    // İmleç metnin sonunda başlar; düzeltme yapmak için doğrudan yazmaya başlanabilir
     var fieldValue by remember(block.id) {
         mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length)))
     }
@@ -34,7 +35,6 @@ fun TextEditDialog(
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
-    // Pencere açılır açılmaz klavye gelsin (bir kez daha alana dokunma zorunluluğunu kaldırır)
     LaunchedEffect(block.id) {
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
@@ -65,13 +65,13 @@ fun TextEditDialog(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Metni Düzenle",
+                        text = stringResource(R.string.dialog_edit_text_title),
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
 
                 Text(
-                    text = "Mevcut Metin:",
+                    text = stringResource(R.string.label_current_text),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -95,11 +95,10 @@ fun TextEditDialog(
                 OutlinedTextField(
                     value = fieldValue,
                     onValueChange = { newValue ->
-                        // PDF'deki her blok tek satırdır; satır sonları '?' olarak yazılmasın diye boşluğa çevrilir
                         val cleaned = newValue.text.replace('\n', ' ').replace('\r', ' ')
                         fieldValue = if (cleaned == newValue.text) newValue else newValue.copy(text = cleaned)
                     },
-                    label = { Text("Yeni Metin") },
+                    label = { Text(stringResource(R.string.label_new_text)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
@@ -108,7 +107,7 @@ fun TextEditDialog(
                 )
 
                 Text(
-                    text = "Düzenleme doğrudan PDF sayfasına uygulanır.",
+                    text = stringResource(R.string.hint_edit_pdf_direct),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
@@ -129,15 +128,14 @@ fun TextEditDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sil", maxLines = 1)
+                        Text(stringResource(R.string.action_delete), maxLines = 1)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = onDismiss) {
-                            Text("İptal", maxLines = 1)
+                            Text(stringResource(R.string.action_cancel), maxLines = 1)
                         }
                         Button(
-                            // Metin değişmediyse "Uygula" anlamsız; boş bırakılırsa silme onayına yönlendirilir
                             enabled = editedText != block.text,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             onClick = {
@@ -148,7 +146,7 @@ fun TextEditDialog(
                                 }
                             }
                         ) {
-                            Text("Uygula", maxLines = 1)
+                            Text(stringResource(R.string.action_apply), maxLines = 1)
                         }
                     }
                 }
@@ -160,14 +158,8 @@ fun TextEditDialog(
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
             icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-            title = { Text("Metin silinsin mi?") },
-            text = {
-                Text(
-                    "Metin sayfada beyaz bir kutuyla kapatılır; bu işlem geri alınabilir.\n\n" +
-                        "Not: Metin PDF dosyasının içinden tamamen silinmez, yalnızca görünmez hale getirilir. " +
-                        "Gizli bilgi içeren bir belgeyi paylaşmadan önce bunu göz önünde bulundurun."
-                )
-            },
+            title = { Text(stringResource(R.string.dialog_delete_text_title)) },
+            text = { Text(stringResource(R.string.dialog_delete_text_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -175,10 +167,12 @@ fun TextEditDialog(
                         onSaveEdit("", true)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("Sil") }
+                ) { Text(stringResource(R.string.action_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmation = false }) { Text("Vazgeç") }
+                TextButton(onClick = { showDeleteConfirmation = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }

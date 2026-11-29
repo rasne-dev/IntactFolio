@@ -1,8 +1,11 @@
 package dev.rasne.intactfolio
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -10,15 +13,18 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import dev.rasne.intactfolio.core.AppLanguage
+import dev.rasne.intactfolio.core.AppPreferences
+import dev.rasne.intactfolio.core.AppThemeMode
 import dev.rasne.intactfolio.ui.PdfViewModel
 import dev.rasne.intactfolio.ui.PdfViewerScreen
 
-/**
- * Marka renkleri (uygulama simgesi, mağaza görselleri ve web sitesindeki mavi). Daha önce Material'ın
- * varsayılan mor şeması kullanılıyordu; bu da marka ile arayüz arasında tutarsızlık yaratıyordu.
- * Açık temada birincil renk, beyaz yazıyla WCAG AA kontrastını sağlayacak şekilde bir ton koyu seçildi.
- */
 private val IntactLightColors = lightColorScheme(
     primary = Color(0xFF1565C0),
     onPrimary = Color(0xFFFFFFFF),
@@ -79,20 +85,68 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PdfViewModel by viewModels()
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppPreferences.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        // Only handle intent on fresh launch, not on config change recreation
+        val isIncomingFile = isIncomingFileIntent(intent)
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
 
         setContent {
-            val colorScheme = if (isSystemInDarkTheme()) IntactDarkColors else IntactLightColors
+            var themeMode by remember { mutableStateOf(AppPreferences.getThemeMode(this)) }
+            var language by remember { mutableStateOf(AppPreferences.getLanguage(this)) }
+            var showOnboarding by remember {
+                mutableStateOf(!AppPreferences.isOnboardingCompleted(this) && !isIncomingFile)
+            }
+
+            val useDarkTheme = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            LaunchedEffect(useDarkTheme) {
+                val barStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+
+            val colorScheme = if (useDarkTheme) IntactDarkColors else IntactLightColors
 
             MaterialTheme(colorScheme = colorScheme) {
-                PdfViewerScreen(viewModel = viewModel)
+                PdfViewerScreen(
+                    viewModel = viewModel,
+                    themeMode = themeMode,
+                    onThemeModeChange = { newMode ->
+                        themeMode = newMode
+                        AppPreferences.setThemeMode(this, newMode)
+                    },
+                    language = language,
+                    onLanguageChange = { newLang ->
+                        if (newLang != language) {
+                            language = newLang
+                            AppPreferences.setLanguage(this, newLang)
+                            recreate()
+                        }
+                    },
+                    showOnboarding = showOnboarding,
+                    onCompleteOnboarding = {
+                        showOnboarding = false
+                        AppPreferences.setOnboardingCompleted(this, true)
+                    },
+                    onShowOnboarding = {
+                        showOnboarding = true
+                    }
+                )
             }
         }
     }
@@ -100,6 +154,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun isIncomingFileIntent(intent: Intent?): Boolean {
+        return intent?.action == Intent.ACTION_VIEW || intent?.action == Intent.ACTION_SEND
     }
 
     private fun handleIncomingIntent(intent: Intent) {

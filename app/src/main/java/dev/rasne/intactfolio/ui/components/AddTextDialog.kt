@@ -13,8 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.rasne.intactfolio.R
 
 @Composable
 fun AddTextDialog(
@@ -28,6 +30,13 @@ fun AddTextDialog(
     LaunchedEffect(Unit) {
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
+
+    val sizePresets = listOf(
+        10f to stringResource(R.string.size_small),
+        12f to stringResource(R.string.size_normal),
+        16f to stringResource(R.string.size_large),
+        22f to stringResource(R.string.size_heading)
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -55,7 +64,7 @@ fun AddTextDialog(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Yeni Metin Ekle",
+                        text = stringResource(R.string.dialog_add_text_title),
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
@@ -63,8 +72,8 @@ fun AddTextDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Metin İçeriği") },
-                    placeholder = { Text("Eklemek istediğiniz metni yazın...") },
+                    label = { Text(stringResource(R.string.label_text_content)) },
+                    placeholder = { Text(stringResource(R.string.placeholder_text_content)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
@@ -79,25 +88,24 @@ fun AddTextDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Yazı Boyutu:",
+                            text = stringResource(R.string.label_font_size),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${fontSize.toInt()} pt",
+                            text = stringResource(R.string.unit_pt, fontSize.toInt()),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
 
-                    // Quick presets (horizontally scrollable so chips never clip on narrow screens)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(10f to "Küçük", 12f to "Normal", 16f to "Büyük", 22f to "Başlık").forEach { (size, label) ->
+                        sizePresets.forEach { (size, label) ->
                             FilterChip(
                                 selected = fontSize == size,
                                 onClick = { fontSize = size },
@@ -115,7 +123,7 @@ fun AddTextDialog(
                 }
 
                 Text(
-                    text = "Eklenen metni sayfada dilediğiniz konuma sürükleyerek taşıyabilirsiniz.",
+                    text = stringResource(R.string.hint_drag_text),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
@@ -126,7 +134,7 @@ fun AddTextDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Vazgeç")
+                        Text(stringResource(R.string.action_cancel))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -137,7 +145,7 @@ fun AddTextDialog(
                         },
                         enabled = text.isNotBlank()
                     ) {
-                        Text("Ekle")
+                        Text(stringResource(R.string.action_add))
                     }
                 }
             }

@@ -43,10 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.core.XlsxEngine
 import dev.rasne.intactfolio.model.ExcelCell
 import dev.rasne.intactfolio.model.ExcelWorkbookData
@@ -126,10 +128,10 @@ fun ExcelWorkbookView(
                     )
                 }
                 val preview = when {
-                    selectedCoord == null -> "Hücre seçmek için tabloya dokunun"
+                    selectedCoord == null -> stringResource(R.string.excel_select_cell_hint)
                     selectedCell?.formula != null -> "=${selectedCell.formula}  (${selectedCell.value})"
                     selectedCell != null -> selectedCell.value
-                    else -> "(Boş hücre)"
+                    else -> stringResource(R.string.excel_empty_cell)
                 }
                 Text(
                     text = preview,
@@ -150,7 +152,7 @@ fun ExcelWorkbookView(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
-                            contentDescription = "Seçili Hücreyi Düzenle",
+                            contentDescription = stringResource(R.string.cd_edit_selected_cell),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -287,7 +289,7 @@ fun ExcelWorkbookView(
 
         AlertDialog(
             onDismissRequest = { editingCoord = null },
-            title = { Text("Hücreyi Düzenle ($ref)") },
+            title = { Text(stringResource(R.string.dialog_edit_cell_title, ref)) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -296,7 +298,7 @@ fun ExcelWorkbookView(
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
-                        label = { Text("Değer veya formül (=SUM(...))") },
+                        label = { Text(stringResource(R.string.label_cell_value_or_formula)) },
                         singleLine = false,
                         maxLines = 4,
                         modifier = Modifier
@@ -305,7 +307,7 @@ fun ExcelWorkbookView(
                     )
 
                     Text(
-                        text = "Satır ve Sütun İşlemleri",
+                        text = stringResource(R.string.label_row_col_actions),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -321,7 +323,7 @@ fun ExcelWorkbookView(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Satır Ekle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.btn_add_row), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
@@ -332,7 +334,7 @@ fun ExcelWorkbookView(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Satır Sil", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.btn_delete_row), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Row(
@@ -347,7 +349,7 @@ fun ExcelWorkbookView(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Sütun Ekle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.btn_add_col), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
@@ -358,7 +360,7 @@ fun ExcelWorkbookView(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Sütun Sil", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.btn_delete_col), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -370,7 +372,7 @@ fun ExcelWorkbookView(
                         onUpdateCell(safeSheetIndex, coord.row, coord.col, input)
                     }
                 ) {
-                    Text("Kaydet")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
@@ -383,11 +385,11 @@ fun ExcelWorkbookView(
                             },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Text("Temizle")
+                            Text(stringResource(R.string.action_clear))
                         }
                     }
                     TextButton(onClick = { editingCoord = null }) {
-                        Text("Vazgeç")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             }

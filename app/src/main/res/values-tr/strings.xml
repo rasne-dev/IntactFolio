@@ -1,0 +1,208 @@
+<resources>
+    <string name="app_name">IntactFolio</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Atla</string>
+    <string name="onboarding_next">İleri</string>
+    <string name="onboarding_start">Başla</string>
+    <string name="onboarding_badge_free">%100 Ücretsiz • Reklamsız • Çevrimdışı</string>
+    <string name="onboarding_slide1_title">Ücretsiz, Reklamsız ve Güvenli</string>
+    <string name="onboarding_slide1_desc">IntactFolio internet izni olmadan %100 çevrimdışı çalışır. Reklam yok, hesap zorunluluğu yok; hiçbir veriniz cihazınızdan çıkmaz.</string>
+    <string name="onboarding_slide2_title">PDF, Word ve Excel Tek Yerde</string>
+    <string name="onboarding_slide2_desc">PDF dosyalarını açın, Word (.docx) belgelerini bilgisayardaki gibi sayfa sayfa okuyun, çoklu Excel (.xlsx) tablolarında gezinin.</string>
+    <string name="onboarding_slide3_title">Düzeni Bozmadan Düzenleyin</string>
+    <string name="onboarding_slide3_desc">Metinleri, paragrafları, tabloları ve hücreleri geri alma desteğiyle düzenleyip orijinal formatında kaydedin.</string>
+
+    <!-- Theme & Language -->
+    <string name="menu_theme">Tema</string>
+    <string name="menu_language">Dil</string>
+    <string name="theme_dialog_title">Uygulama Teması</string>
+    <string name="theme_system">Otomatik (Cihaza Göre)</string>
+    <string name="theme_light">Açık Tema</string>
+    <string name="theme_dark">Koyu Tema</string>
+    <string name="language_dialog_title">Uygulama Dili</string>
+    <string name="language_system">Otomatik (Cihaza Göre)</string>
+    <string name="language_turkish">Türkçe</string>
+    <string name="language_english">English</string>
+    <string name="action_close">Kapat</string>
+
+    <!-- Document types -->
+    <string name="doc_type_pdf">PDF</string>
+    <string name="doc_type_word">Word</string>
+    <string name="doc_type_excel">Excel</string>
+
+    <!-- TopBar & Navigation -->
+    <string name="cd_close_document">Belgeyi Kapat</string>
+    <string name="cd_undo">Geri Al</string>
+    <string name="cd_open_document">Belge Aç</string>
+    <string name="cd_more_options">Daha Fazla</string>
+    <string name="cd_prev_page">Önceki Sayfa</string>
+    <string name="cd_next_page">Sonraki Sayfa</string>
+    <string name="mode_edit_badge">Düzenleme Modu • %1$s</string>
+    <string name="page_indicator">Sayfa %1$d / %2$d</string>
+    <string name="word_page_indicator">Word • Sayfa %1$d / %2$d</string>
+    <string name="excel_sheet_indicator">Excel • %1$s</string>
+    <string name="sheet_fallback_name">Sayfa %1$d</string>
+    <string name="mode_read">Oku</string>
+    <string name="mode_edit">Düzenle</string>
+
+    <!-- Menus & Actions -->
+    <string name="menu_open_another">Başka Belge Aç</string>
+    <string name="menu_add_text">Yeni Metin Ekle</string>
+    <string name="menu_add_page">Yeni Sayfa Ekle</string>
+    <string name="menu_page_texts">Sayfadaki Metinler</string>
+    <string name="menu_add_paragraph">Yeni Paragraf Ekle</string>
+    <string name="menu_add_row_end">Sona Satır Ekle</string>
+    <string name="menu_add_col_end">Sona Sütun Ekle</string>
+    <string name="menu_save_device">Cihaza Kaydet</string>
+    <string name="menu_share">Paylaş</string>
+    <string name="menu_privacy_policy">Gizlilik Politikası</string>
+    <string name="share_chooser_title">Belge Paylaş</string>
+    <string name="error_share_start">Paylaşım başlatılamadı.</string>
+    <string name="error_share_missing">Paylaşılacak dosya bulunamadı.</string>
+    <string name="error_browser_open">Tarayıcı açılamadı.</string>
+
+    <!-- FAB & BottomBar -->
+    <string name="fab_add_text">Metin Ekle</string>
+    <string name="fab_add_paragraph">Paragraf Ekle</string>
+    <string name="btn_add_page">Sayfa Ekle</string>
+    <string name="btn_add_row_short">+ Satır</string>
+    <string name="btn_add_col_short">+ Sütun</string>
+    <string name="sheet_counter">Sayfa %1$d / %2$d</string>
+
+    <!-- Home Screen -->
+    <string name="home_subtitle">PDF, Word (.docx) ve Excel (.xlsx) belgelerini sayfa düzenini bozmadan görüntüleyin ve düzenleyin.</string>
+    <string name="home_badge">Ücretsiz • Reklamsız • %100 Çevrimdışı</string>
+    <string name="home_pick_document">Belge Seç (PDF, Word, Excel)</string>
+    <string name="home_try_samples">Örnek belgeleri incele</string>
+    <string name="home_feature_offline">PDF, Word (.docx) ve Excel (.xlsx) dosyalarını çevrimdışı açın</string>
+    <string name="home_feature_edit">Düzenleme modunda metinlere, paragraflara veya hücrelere dokunun</string>
+    <string name="home_feature_save">Değişiklikleri orijinal formatında kaydedin veya paylaşın</string>
+    <string name="home_show_intro">Tanıtımı Gör</string>
+
+    <!-- Loading / Saving / Error / Banners -->
+    <string name="loading_document">Belge İşleniyor…</string>
+    <string name="saving_document">%1$s kaydediliyor…</string>
+    <string name="page_preparing">Sayfa hazırlanıyor…</string>
+    <string name="btn_go_home">Ana Sayfaya Dön</string>
+    <string name="btn_open_different">Farklı Dosya Aç</string>
+    <string name="hint_edit_pdf">Düzenlemek için dokunun, taşımak için sürükleyin</string>
+    <string name="hint_edit_docx">Düzenlemek veya silmek için paragrafa ya da tablo hücresine dokunun</string>
+    <string name="hint_edit_xlsx">Düzenlemek, formül yazmak veya satır/sütun eklemek için hücreye dokunun</string>
+
+    <!-- Common Dialogs -->
+    <string name="dialog_unsaved_title">Kaydedilmemiş değişiklikler</string>
+    <string name="dialog_unsaved_body">Bu belgede kaydedilmemiş düzenlemeler var. Kaydetmeden devam ederseniz kaybolacaklar.</string>
+    <string name="action_save">Kaydet</string>
+    <string name="action_cancel">Vazgeç</string>
+    <string name="action_discard_continue">Kaydetmeden Devam Et</string>
+    <string name="dialog_goto_page_title">Sayfaya Git</string>
+    <string name="dialog_goto_page_label">Sayfa numarası (1–%1$d)</string>
+    <string name="action_go">Git</string>
+    <string name="dialog_add_paragraph_title">Yeni Paragraf Ekle</string>
+    <string name="dialog_add_paragraph_label">Paragraf metni</string>
+    <string name="action_add">Ekle</string>
+    <string name="sheet_page_texts_title">Sayfadaki Metinler (%1$d)</string>
+    <string name="sheet_page_texts_empty">Bu sayfada algılanan metin bulunamadı.</string>
+    <string name="cd_edit">Düzenle</string>
+
+    <!-- TextEditDialog -->
+    <string name="dialog_edit_text_title">Metni Düzenle</string>
+    <string name="label_current_text">Mevcut Metin:</string>
+    <string name="label_new_text">Yeni Metin</string>
+    <string name="hint_edit_pdf_direct">Düzenleme doğrudan PDF sayfasına uygulanır.</string>
+    <string name="action_delete">Sil</string>
+    <string name="action_apply">Uygula</string>
+    <string name="dialog_delete_text_title">Metin silinsin mi?</string>
+    <string name="dialog_delete_text_body">Metin sayfada beyaz bir kutuyla kapatılır; bu işlem geri alınabilir.\n\nNot: Metin PDF dosyasının içinden tamamen silinmez, yalnızca görünmez hale getirilir. Gizli bilgi içeren bir belgeyi paylaşmadan önce bunu göz önünde bulundurun.</string>
+
+    <!-- AddTextDialog -->
+    <string name="dialog_add_text_title">Yeni Metin Ekle</string>
+    <string name="label_text_content">Metin İçeriği</string>
+    <string name="placeholder_text_content">Eklemek istediğiniz metni yazın…</string>
+    <string name="label_font_size">Yazı Boyutu:</string>
+    <string name="unit_pt">%1$d pt</string>
+    <string name="size_small">Küçük</string>
+    <string name="size_normal">Normal</string>
+    <string name="size_large">Büyük</string>
+    <string name="size_heading">Başlık</string>
+    <string name="hint_drag_text">Eklenen metni sayfada dilediğiniz konuma sürükleyerek taşıyabilirsiniz.</string>
+
+    <!-- PdfPageView -->
+    <string name="cd_pdf_page">PDF Sayfası</string>
+    <string name="guide_page_center">Sayfa Ortası</string>
+    <string name="guide_align_left">Sola Hizalı</string>
+    <string name="guide_align_center">Metinle Ortalı</string>
+    <string name="guide_horizontal_center">Yatay Orta</string>
+
+    <!-- WordDocumentView -->
+    <string name="word_empty_page_edit">(Boş sayfa — alttan yeni paragraf ekleyebilirsiniz)</string>
+    <string name="word_empty_page">(Boş sayfa)</string>
+    <string name="word_page_footer">Sayfa %1$d / %2$d</string>
+    <string name="word_blank_paragraph_edit">(Boş paragraf — düzenlemek için dokunun)</string>
+    <string name="dialog_edit_heading_title">Başlığı Düzenle</string>
+    <string name="dialog_edit_paragraph_title">Paragrafı Düzenle</string>
+    <string name="label_text">Metin</string>
+    <string name="dialog_edit_table_cell_title">Tablo Hücresini Düzenle (%1$d. satır, %2$d. sütun)</string>
+    <string name="label_cell_content">Hücre içeriği</string>
+
+    <!-- ExcelWorkbookView -->
+    <string name="excel_select_cell_hint">Hücre seçmek için tabloya dokunun</string>
+    <string name="excel_empty_cell">(Boş hücre)</string>
+    <string name="cd_edit_selected_cell">Seçili Hücreyi Düzenle</string>
+    <string name="dialog_edit_cell_title">Hücreyi Düzenle (%1$s)</string>
+    <string name="label_cell_value_or_formula">Değer veya formül (=SUM(…))</string>
+    <string name="label_row_col_actions">Satır ve Sütun İşlemleri</string>
+    <string name="btn_add_row">Satır Ekle</string>
+    <string name="btn_delete_row">Satır Sil</string>
+    <string name="btn_add_col">Sütun Ekle</string>
+    <string name="btn_delete_col">Sütun Sil</string>
+    <string name="action_clear">Temizle</string>
+
+    <!-- ViewModel Status & Errors -->
+    <string name="sample_pdf_title">Örnek PDF Belgesi</string>
+    <string name="sample_docx_title">Örnek Word Belgesi</string>
+    <string name="sample_xlsx_title">Örnek Excel Tablosu</string>
+    <string name="err_sample_pdf">Örnek PDF oluşturulamadı: %1$s</string>
+    <string name="err_sample_docx">Örnek Word belgesi oluşturulamadı: %1$s</string>
+    <string name="err_sample_xlsx">Örnek Excel tablosu oluşturulamadı: %1$s</string>
+    <string name="err_file_unreadable">Dosya okunamadı. Lütfen farklı bir dosya deneyin.</string>
+    <string name="err_file_empty">Dosya boş. Lütfen geçerli bir belge seçin.</string>
+    <string name="err_unsupported_format">Desteklenmeyen dosya formatı. Yalnızca PDF, Word (.docx) ve Excel (.xlsx) dosyaları desteklenir.</string>
+    <string name="err_password_protected">Bu belge parola korumalı. Parola korumalı belgeler şu an desteklenmiyor.</string>
+    <string name="err_file_not_found">Dosya bulunamadı ya da erişim izni verilmedi.</string>
+    <string name="err_file_corrupt">Belge okunamadı. Dosya bozuk veya desteklenmeyen bir yapıda olabilir.</string>
+    <string name="err_open_generic">Dosya açılamadı: %1$s</string>
+    <string name="err_pdf_no_pages">PDF dosyası okunamadı veya sayfa bulunamadı.</string>
+    <string name="err_page_oom">Sayfa görüntülenemedi (bellek yetersiz olabilir).</string>
+    <string name="err_page_load">Sayfa yüklenemedi: %1$s</string>
+    <string name="status_text_deleted">Metin silindi</string>
+    <string name="status_text_updated">Metin güncellendi</string>
+    <string name="err_edit_failed">Düzenleme hatası: %1$s</string>
+    <string name="status_text_added">Yeni metin eklendi</string>
+    <string name="err_add_text_failed">Metin ekleme hatası: %1$s</string>
+    <string name="status_text_moved">Metin taşındı</string>
+    <string name="err_move_text_failed">Metin taşıma hatası: %1$s</string>
+    <string name="status_page_added">Yeni sayfa eklendi</string>
+    <string name="err_add_page_failed">Sayfa ekleme hatası: %1$s</string>
+    <string name="status_paragraph_updated">Paragraf güncellendi</string>
+    <string name="status_element_deleted">Öğe silindi</string>
+    <string name="status_paragraph_added">Yeni paragraf eklendi</string>
+    <string name="status_table_cell_updated">Tablo hücresi güncellendi</string>
+    <string name="err_word_edit">Word düzenleme hatası: %1$s</string>
+    <string name="status_cell_updated">Hücre güncellendi</string>
+    <string name="status_row_added">Satır eklendi</string>
+    <string name="status_row_deleted">Satır silindi</string>
+    <string name="status_col_added">Sütun eklendi</string>
+    <string name="status_col_deleted">Sütun silindi</string>
+    <string name="err_excel_edit">Excel düzenleme hatası: %1$s</string>
+    <string name="status_undone">Geri alındı</string>
+    <string name="err_undo_failed">Geri alma hatası: %1$s</string>
+    <string name="status_operation_in_progress">Bir işlem sürüyor, lütfen bekleyin.</string>
+    <string name="err_save_location">Kaydedilecek konum açılamadı.</string>
+    <string name="err_save_failed">Dosya kaydetme hatası: %1$s</string>
+    <string name="status_file_saved">%1$s dosyası başarıyla kaydedildi!</string>
+    <string name="default_doc_name">Belge</string>
+    <string name="edited_filename_suffix">duzenlendi</string>
+    <string name="action_undo">Geri Al</string>
+</resources>
