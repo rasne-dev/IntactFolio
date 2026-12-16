@@ -2,6 +2,7 @@ package dev.rasne.intactfolio.core
 
 import dev.rasne.intactfolio.model.WordDocumentData
 import dev.rasne.intactfolio.model.WordElement
+import dev.rasne.intactfolio.model.WordImage
 import dev.rasne.intactfolio.model.WordPage
 import dev.rasne.intactfolio.model.WordPageSetup
 import dev.rasne.intactfolio.model.WordTableCell
@@ -31,19 +32,24 @@ class DocxEngine {
         const val W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         const val XML_NS = "http://www.w3.org/XML/1998/namespace"
         const val DOCUMENT_ENTRY = "word/document.xml"
+        const val DOCUMENT_RELS_ENTRY = "word/_rels/document.xml.rels"
         const val TWIPS_PER_POINT = 20f
+        const val EMUS_PER_POINT = 12700f
+        const val MAX_IMAGE_BYTES = 20L * 1024L * 1024L
     }
 
     fun parse(file: File): WordDocumentData {
         ZipFile(file).use { zip ->
             val entry = findZipEntry(zip, DOCUMENT_ENTRY)
-                ?: throw IOException("Word belgesi geçersiz: word/document.xml bulunamadı.")
+                ?: throw IOException("DOCX belgesi geçersiz: word/document.xml bulunamadı.")
             val doc = zip.getInputStream(entry).use { input ->
                 createSecureDocumentBuilder().parse(input)
             }
             val body = findBodyElement(doc)
-                ?: throw IOException("Word belgesi geçersiz: <w:body> bulunamadı.")
-            return parseBody(body)
+                ?: throw IOException("DOCX belgesi geçersiz: <w:body> bulunamadı.")
+            val relsMap = parseDocumentRels(zip)
+            val imageBytesCache = mutableMapOf<String, ByteArray?>()
+            return parseBody(body, relsMap, zip, imageBytesCache)
         }
     }
 
@@ -66,9 +72,45 @@ class DocxEngine {
                 throw IllegalArgumentException("Seçilen öğe bir paragraf değil.")
             }
             applyParagraphProperties(doc, paragraph, paragraph.prefix ?: body.prefix, alignment, headingLevel)
-            replaceParagraphText(doc, paragraph, newText, isBold, isItalic, isUnderline, colorHex)
+            if (newText == extractParagraphContent(paragraph).text) {
+                // Text unchanged: keep every run (mixed formatting, links, fields) and only restyle it.
+                applyRunFormattingInPlace(doc, paragraph, isBold, isItalic, isUnderline, colorHex)
+            } else {
+                replaceParagraphText(doc, paragraph, newText, isBold, isItalic, isUnderline, colorHex)
+            }
         }
         parse(file)
+    }
+
+    private fun applyRunFormattingInPlace(
+        doc: Document,
+        paragraph: Element,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+        isUnderline: Boolean?,
+        colorHex: String?
+    ) {
+        if (isBold == null && isItalic == null && isUnderline == null && colorHex == null) return
+        val runs = mutableListOf<Element>()
+        fun collectRuns(node: Element) {
+            for (child in directElementChildren(node)) {
+                when (localNameOf(child)) {
+                    "r" -> runs.add(child)
+                    // Nested text boxes and drawings belong to other paragraphs.
+                    "drawing", "pict", "AlternateContent", "txbxContent", "pPr" -> Unit
+                    else -> collectRuns(child)
+                }
+            }
+        }
+        collectRuns(paragraph)
+        for (run in runs) {
+            val existing = directElementChildren(run).firstOrNull { localNameOf(it) == "rPr" }
+            val updated = applyRunProperties(doc, existing, run.prefix ?: paragraph.prefix, isBold, isItalic, isUnderline, colorHex)
+            if (existing == null && updated != null) {
+                val first = run.firstChild
+                if (first != null) run.insertBefore(updated, first) else run.appendChild(updated)
+            }
+        }
     }
 
     fun deleteElement(file: File, bodyIndex: Int): Result<WordDocumentData> = runCatching {
@@ -341,61 +383,143 @@ class DocxEngine {
         }
     }
 
-    private fun parseBody(body: Element): WordDocumentData {
+    private fun parseDocumentRels(zip: ZipFile): Map<String, String> {
+        val entry = findZipEntry(zip, DOCUMENT_RELS_ENTRY) ?: return emptyMap()
+        val doc = try {
+            zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
+        } catch (_: Exception) {
+            return emptyMap()
+        }
+        val root = doc.documentElement ?: return emptyMap()
+        val map = mutableMapOf<String, String>()
+        for (rel in directElementChildren(root)) {
+            if (localNameOf(rel) != "Relationship") continue
+            val targetMode = rel.getAttribute("TargetMode")
+            if (targetMode.equals("External", ignoreCase = true)) continue
+            val id = rel.getAttribute("Id")
+            val target = rel.getAttribute("Target")
+            if (id.isNotBlank() && target.isNotBlank()) {
+                map[id] = normalizeWordPath(target)
+            }
+        }
+        return map
+    }
+
+    internal fun normalizeWordPath(target: String): String {
+        val raw = target.trim().replace('\\', '/').trimStart('/')
+        val combined = if (raw.startsWith("word/", ignoreCase = true)) raw else "word/$raw"
+        val resolved = ArrayDeque<String>()
+        for (part in combined.split('/')) {
+            when {
+                part.isEmpty() || part == "." -> continue
+                part == ".." -> if (resolved.isNotEmpty()) resolved.removeLast()
+                else -> resolved.addLast(part)
+            }
+        }
+        return resolved.joinToString("/")
+    }
+
+    private fun readImageBytes(
+        zip: ZipFile,
+        entryPath: String,
+        cache: MutableMap<String, ByteArray?>
+    ): ByteArray? {
+        val key = entryPath.lowercase()
+        if (cache.containsKey(key)) return cache[key]
+        val entry = findZipEntry(zip, entryPath)
+        val bytes = if (entry != null && !entry.isDirectory && (entry.size <= 0L || entry.size <= MAX_IMAGE_BYTES)) {
+            try {
+                zip.getInputStream(entry).use { input ->
+                    val data = input.readBytes()
+                    if (data.isNotEmpty() && data.size <= MAX_IMAGE_BYTES) data else null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        cache[key] = bytes
+        return bytes
+    }
+
+    private fun parseBody(
+        body: Element,
+        relsMap: Map<String, String>,
+        zip: ZipFile?,
+        imageBytesCache: MutableMap<String, ByteArray?>
+    ): WordDocumentData {
         val elements = mutableListOf<WordElement>()
         val children = directElementChildren(body)
         val pageSetup = parsePageSetup(children)
 
+        fun appendParagraphElement(el: Element, id: String, bodyIndex: Int) {
+            val styleId = extractParagraphStyleId(el)
+            val headingLevel = resolveHeadingLevel(styleId)
+            val isHeading = headingLevel > 0
+            val isBold = isHeading || hasRunFlag(el, "b")
+            val isItalic = hasRunFlag(el, "i")
+            val isUnderline = hasUnderlineRun(el)
+            val colorHex = extractRunColorHex(el)
+            val alignment = extractParagraphAlignment(el)
+            val content = extractParagraphContent(el, relsMap, zip, imageBytesCache, id)
+            val hasInlineSectPr = hasParagraphSectPr(el)
+            val pageBreakBefore = hasPageBreakBefore(el)
+
+            val startsNewPage = pageBreakBefore || content.breakBeforeText
+            val hasPageBreakAfter = content.breakAfterText ||
+                (content.text.isEmpty() && content.images.isEmpty() && content.sawPageBreak) ||
+                hasInlineSectPr
+
+            elements.add(
+                WordElement.WordParagraph(
+                    id = id,
+                    bodyIndex = bodyIndex,
+                    text = content.text,
+                    styleId = styleId,
+                    isBold = isBold,
+                    isHeading = isHeading,
+                    headingLevel = headingLevel,
+                    alignment = alignment,
+                    startsNewPage = startsNewPage,
+                    hasPageBreakAfter = hasPageBreakAfter,
+                    isItalic = isItalic,
+                    isUnderline = isUnderline,
+                    colorHex = colorHex,
+                    images = content.images
+                )
+            )
+        }
+
+        fun appendTableElement(el: Element, id: String, bodyIndex: Int) {
+            val rows = parseTableRows(el, relsMap, zip, imageBytesCache, id)
+            if (rows.isNotEmpty()) {
+                elements.add(
+                    WordElement.WordTable(
+                        id = id,
+                        bodyIndex = bodyIndex,
+                        rows = rows
+                    )
+                )
+            }
+        }
+
+        fun collectSdtChildren(sdtEl: Element, prefixId: String) {
+            val sdtContent = directElementChildren(sdtEl).firstOrNull { localNameOf(it) == "sdtContent" } ?: return
+            directElementChildren(sdtContent).forEachIndexed { subIdx, subEl ->
+                when (localNameOf(subEl)) {
+                    "p" -> appendParagraphElement(subEl, "${prefixId}_p_$subIdx", bodyIndex = -1)
+                    "tbl" -> appendTableElement(subEl, "${prefixId}_tbl_$subIdx", bodyIndex = -1)
+                    "sdt" -> collectSdtChildren(subEl, "${prefixId}_sdt_$subIdx")
+                }
+            }
+        }
+
         children.forEachIndexed { index, el ->
             when (localNameOf(el)) {
-                "p" -> {
-                    val styleId = extractParagraphStyleId(el)
-                    val headingLevel = resolveHeadingLevel(styleId)
-                    val isHeading = headingLevel > 0
-                    val isBold = isHeading || hasRunFlag(el, "b")
-                    val isItalic = hasRunFlag(el, "i")
-                    val isUnderline = hasUnderlineRun(el)
-                    val colorHex = extractRunColorHex(el)
-                    val alignment = extractParagraphAlignment(el)
-                    val content = extractParagraphContent(el)
-                    val hasInlineSectPr = hasParagraphSectPr(el)
-                    val pageBreakBefore = hasPageBreakBefore(el)
-
-                    val startsNewPage = pageBreakBefore || content.breakBeforeText
-                    val hasPageBreakAfter = content.breakAfterText ||
-                        (content.text.isEmpty() && content.sawPageBreak) ||
-                        hasInlineSectPr
-
-                    elements.add(
-                        WordElement.WordParagraph(
-                            id = "p_$index",
-                            bodyIndex = index,
-                            text = content.text,
-                            styleId = styleId,
-                            isBold = isBold,
-                            isHeading = isHeading,
-                            headingLevel = headingLevel,
-                            alignment = alignment,
-                            startsNewPage = startsNewPage,
-                            hasPageBreakAfter = hasPageBreakAfter,
-                            isItalic = isItalic,
-                            isUnderline = isUnderline,
-                            colorHex = colorHex
-                        )
-                    )
-                }
-                "tbl" -> {
-                    val rows = parseTableRows(el)
-                    if (rows.isNotEmpty()) {
-                        elements.add(
-                            WordElement.WordTable(
-                                id = "tbl_$index",
-                                bodyIndex = index,
-                                rows = rows
-                            )
-                        )
-                    }
-                }
+                "p" -> appendParagraphElement(el, "p_$index", bodyIndex = index)
+                "tbl" -> appendTableElement(el, "tbl_$index", bodyIndex = index)
+                "sdt" -> collectSdtChildren(el, "sdt_$index")
             }
         }
         val pages = paginateElements(elements, pageSetup)
@@ -460,7 +584,7 @@ class DocxEngine {
         for (el in elements) {
             when (el) {
                 is WordElement.WordParagraph -> {
-                    val isPureBreakOnly = el.text.isEmpty() && (el.startsNewPage || el.hasPageBreakAfter)
+                    val isPureBreakOnly = el.text.isEmpty() && el.images.isEmpty() && (el.startsNewPage || el.hasPageBreakAfter)
                     if (isPureBreakOnly) {
                         if (currentElements.isNotEmpty()) {
                             flushPage()
@@ -505,8 +629,24 @@ class DocxEngine {
         return pages
     }
 
+    private fun estimateImageHeightPt(img: WordImage, maxWidthPt: Float): Float {
+        val w = img.widthPt?.takeIf { it > 4f }
+        val h = img.heightPt?.takeIf { it > 4f }
+        if (w != null && h != null) {
+            val scale = if (w > maxWidthPt) maxWidthPt / w else 1f
+            return (h * scale).coerceIn(24f, 640f)
+        }
+        return (h ?: 180f).coerceIn(24f, 640f)
+    }
+
     private fun estimateParagraphHeightPt(p: WordElement.WordParagraph, printableWidth: Float): Float {
-        if (p.text.isBlank()) return 14f
+        var imagesHeight = 0f
+        for (img in p.images) {
+            imagesHeight += estimateImageHeightPt(img, printableWidth) + 8f
+        }
+        if (p.text.isBlank()) {
+            return if (imagesHeight > 0f) imagesHeight + 6f else 14f
+        }
         val fontSize = when {
             p.headingLevel == 1 -> 20f
             p.headingLevel == 2 -> 16f
@@ -521,7 +661,7 @@ class DocxEngine {
         }
         val lineHeight = fontSize * 1.45f
         val spacingAfter = if (p.isHeading) 10f else 8f
-        return totalLines * lineHeight + spacingAfter
+        return totalLines * lineHeight + imagesHeight + spacingAfter
     }
 
     private fun estimateTableHeightPt(table: WordElement.WordTable, printableWidth: Float): Float {
@@ -530,28 +670,49 @@ class DocxEngine {
             val colCount = max(1, row.cells.size)
             val colWidth = max(60f, printableWidth / colCount)
             val charsPerLine = max(8, (colWidth / 6.5f).toInt())
-            var maxLines = 1
+            var maxCellHeight = 24f
             for (cell in row.cells) {
                 var cellLines = 0
                 for (seg in cell.text.split('\n')) {
                     cellLines += max(1, ceil(seg.length.toFloat() / charsPerLine).toInt())
                 }
-                if (cellLines > maxLines) maxLines = cellLines
+                var cellImagesH = 0f
+                for (img in cell.images) {
+                    cellImagesH += estimateImageHeightPt(img, max(40f, colWidth - 12f)) + 6f
+                }
+                val cellH = max(24f, cellLines * 15f + cellImagesH + 10f)
+                if (cellH > maxCellHeight) maxCellHeight = cellH
             }
-            total += max(24f, maxLines * 15f + 10f)
+            total += maxCellHeight
         }
         return total
     }
 
-    private fun parseTableRows(table: Element): List<WordTableRow> {
+    private fun parseTableRows(
+        table: Element,
+        relsMap: Map<String, String>,
+        zip: ZipFile?,
+        imageBytesCache: MutableMap<String, ByteArray?>,
+        idPrefix: String
+    ): List<WordTableRow> {
         val trNodes = directElementChildren(table).filter { localNameOf(it) == "tr" }
         return trNodes.mapIndexed { rowIdx, tr ->
             val tcNodes = directElementChildren(tr).filter { localNameOf(it) == "tc" }
             val cells = tcNodes.mapIndexed { colIdx, tc ->
-                val cellText = directElementChildren(tc)
-                    .filter { localNameOf(it) == "p" }
-                    .joinToString("\n") { extractParagraphContent(it).text }
-                WordTableCell(rowIndex = rowIdx, colIndex = colIdx, text = cellText)
+                val paragraphs = directElementChildren(tc).filter { localNameOf(it) == "p" }
+                val cellImages = mutableListOf<WordImage>()
+                val cellText = paragraphs.mapIndexed { pIdx, p ->
+                    val content = extractParagraphContent(
+                        p = p,
+                        relsMap = relsMap,
+                        zip = zip,
+                        imageBytesCache = imageBytesCache,
+                        idPrefix = "${idPrefix}_r${rowIdx}_c${colIdx}_p$pIdx"
+                    )
+                    cellImages.addAll(content.images)
+                    content.text
+                }.joinToString("\n")
+                WordTableCell(rowIndex = rowIdx, colIndex = colIdx, text = cellText, images = cellImages)
             }
             WordTableRow(rowIndex = rowIdx, cells = cells)
         }
@@ -643,25 +804,41 @@ class DocxEngine {
         return null
     }
 
-    private class ParagraphContentScan {
+    private class ParagraphContentScan(
+        val relsMap: Map<String, String>,
+        val zip: ZipFile?,
+        val imageBytesCache: MutableMap<String, ByteArray?>,
+        val idPrefix: String
+    ) {
         val sb = StringBuilder()
+        val images = mutableListOf<WordImage>()
         var sawPageBreak = false
         var breakBeforeText = false
         var breakAfterText = false
+
+        fun hasAnyContent(): Boolean = sb.isNotEmpty() || images.isNotEmpty()
     }
 
     private data class ParagraphContent(
         val text: String,
+        val images: List<WordImage>,
         val sawPageBreak: Boolean,
         val breakBeforeText: Boolean,
         val breakAfterText: Boolean
     )
 
-    private fun extractParagraphContent(p: Element): ParagraphContent {
-        val scan = ParagraphContentScan()
+    private fun extractParagraphContent(
+        p: Element,
+        relsMap: Map<String, String> = emptyMap(),
+        zip: ZipFile? = null,
+        imageBytesCache: MutableMap<String, ByteArray?> = mutableMapOf(),
+        idPrefix: String = "p"
+    ): ParagraphContent {
+        val scan = ParagraphContentScan(relsMap, zip, imageBytesCache, idPrefix)
         collectParagraphContent(p, scan)
         return ParagraphContent(
             text = scan.sb.toString(),
+            images = scan.images.toList(),
             sawPageBreak = scan.sawPageBreak,
             breakBeforeText = scan.breakBeforeText,
             breakAfterText = scan.breakAfterText
@@ -673,15 +850,26 @@ class DocxEngine {
         for (i in 0 until children.length) {
             val child = children.item(i)
             if (child.nodeType != Node.ELEMENT_NODE) continue
-            when (localNameOf(child)) {
+            val el = child as Element
+            when (localNameOf(el)) {
                 "pPr", "rPr", "del", "delText", "instrText" -> continue
-                "t" -> scan.sb.append(child.textContent ?: "")
+                "AlternateContent" -> {
+                    val choice = directElementChildren(el).firstOrNull { localNameOf(it) == "Choice" }
+                    val fallback = directElementChildren(el).firstOrNull { localNameOf(it) == "Fallback" }
+                    val branch = choice ?: fallback
+                    if (branch != null) {
+                        collectParagraphContent(branch, scan)
+                    }
+                }
+                "drawing" -> extractDrawingImages(el, scan)
+                "pict" -> extractPictImages(el, scan)
+                "t" -> scan.sb.append(el.textContent ?: "")
                 "tab" -> scan.sb.append('\t')
                 "br" -> {
-                    val brType = attrByLocalName(child as Element, "type")?.lowercase()
+                    val brType = attrByLocalName(el, "type")?.lowercase()
                     if (brType == "page") {
                         scan.sawPageBreak = true
-                        if (scan.sb.isEmpty()) {
+                        if (!scan.hasAnyContent()) {
                             scan.breakBeforeText = true
                         } else {
                             scan.breakAfterText = true
@@ -693,14 +881,133 @@ class DocxEngine {
                 "cr" -> scan.sb.append('\n')
                 "lastRenderedPageBreak" -> {
                     scan.sawPageBreak = true
-                    if (scan.sb.isEmpty()) {
+                    if (!scan.hasAnyContent()) {
                         scan.breakBeforeText = true
                     } else {
                         scan.breakAfterText = true
                     }
                 }
-                else -> collectParagraphContent(child, scan)
+                else -> collectParagraphContent(el, scan)
             }
+        }
+    }
+
+    private fun extractDrawingImages(drawingEl: Element, scan: ParagraphContentScan) {
+        val zip = scan.zip ?: return
+        var widthPt: Float? = null
+        var heightPt: Float? = null
+        val relIds = mutableListOf<String>()
+
+        fun walk(node: Node) {
+            val children = node.childNodes
+            for (i in 0 until children.length) {
+                val child = children.item(i)
+                if (child.nodeType != Node.ELEMENT_NODE) continue
+                val el = child as Element
+                when (localNameOf(el)) {
+                    "extent" -> {
+                        if (widthPt == null) {
+                            val cx = attrByLocalName(el, "cx")?.toLongOrNull()
+                            val cy = attrByLocalName(el, "cy")?.toLongOrNull()
+                            if (cx != null && cx > 0L) widthPt = cx / EMUS_PER_POINT
+                            if (cy != null && cy > 0L) heightPt = cy / EMUS_PER_POINT
+                        }
+                    }
+                    "blip" -> {
+                        val embedId = attrByLocalName(el, "embed")
+                        if (!embedId.isNullOrBlank()) {
+                            relIds.add(embedId)
+                        }
+                    }
+                    else -> walk(el)
+                }
+            }
+        }
+
+        walk(drawingEl)
+        for (relId in relIds) {
+            val entryPath = scan.relsMap[relId] ?: continue
+            val bytes = readImageBytes(zip, entryPath, scan.imageBytesCache) ?: continue
+            val imgIdx = scan.images.size
+            scan.images.add(
+                WordImage(
+                    id = "${scan.idPrefix}_img_$imgIdx",
+                    relId = relId,
+                    entryPath = entryPath,
+                    bytes = bytes,
+                    widthPt = widthPt,
+                    heightPt = heightPt
+                )
+            )
+        }
+    }
+
+    private fun extractPictImages(pictEl: Element, scan: ParagraphContentScan) {
+        val zip = scan.zip ?: return
+        var widthPt: Float? = null
+        var heightPt: Float? = null
+        val relIds = mutableListOf<String>()
+
+        fun parseCssPt(raw: String): Float? {
+            val cleaned = raw.trim().lowercase()
+            return when {
+                cleaned.endsWith("pt") -> cleaned.removeSuffix("pt").trim().toFloatOrNull()
+                cleaned.endsWith("in") -> cleaned.removeSuffix("in").trim().toFloatOrNull()?.times(72f)
+                cleaned.endsWith("px") -> cleaned.removeSuffix("px").trim().toFloatOrNull()?.times(0.75f)
+                cleaned.endsWith("cm") -> cleaned.removeSuffix("cm").trim().toFloatOrNull()?.times(28.3465f)
+                cleaned.endsWith("mm") -> cleaned.removeSuffix("mm").trim().toFloatOrNull()?.times(2.83465f)
+                else -> cleaned.toFloatOrNull()
+            }
+        }
+
+        fun walk(node: Node) {
+            val children = node.childNodes
+            for (i in 0 until children.length) {
+                val child = children.item(i)
+                if (child.nodeType != Node.ELEMENT_NODE) continue
+                val el = child as Element
+                when (localNameOf(el)) {
+                    "shape", "rect", "oval", "roundrect" -> {
+                        val style = el.getAttribute("style")
+                        if (style.isNotBlank()) {
+                            for (part in style.split(';')) {
+                                val kv = part.split(':', limit = 2)
+                                if (kv.size == 2) {
+                                    when (kv[0].trim().lowercase()) {
+                                        "width" -> if (widthPt == null) widthPt = parseCssPt(kv[1])
+                                        "height" -> if (heightPt == null) heightPt = parseCssPt(kv[1])
+                                    }
+                                }
+                            }
+                        }
+                        walk(el)
+                    }
+                    "imagedata" -> {
+                        val relId = attrByLocalName(el, "id") ?: attrByLocalName(el, "relid")
+                        if (!relId.isNullOrBlank()) {
+                            relIds.add(relId)
+                        }
+                    }
+                    else -> walk(el)
+                }
+            }
+        }
+
+        walk(pictEl)
+        for (relId in relIds) {
+            val entryPath = scan.relsMap[relId] ?: continue
+            val bytes = readImageBytes(zip, entryPath, scan.imageBytesCache) ?: continue
+            val imgIdx = scan.images.size
+            scan.images.add(
+                WordImage(
+                    id = "${scan.idPrefix}_pict_$imgIdx",
+                    relId = relId,
+                    entryPath = entryPath,
+                    bytes = bytes,
+                    widthPt = widthPt,
+                    heightPt = heightPt
+                )
+            )
         }
     }
 
@@ -825,6 +1132,27 @@ class DocxEngine {
 
         val resolvedRPr = applyRunProperties(doc, firstRPr, prefix, isBold, isItalic, isUnderline, colorHex)
 
+        // Paragraf içindeki gömülü görselleri (<w:drawing>, <w:pict>) metin düzenlenirken koru
+        val preservedMediaNodes = mutableListOf<Node>()
+        fun collectMediaNodes(node: Node) {
+            val list = node.childNodes
+            for (i in 0 until list.length) {
+                val c = list.item(i)
+                if (c.nodeType != Node.ELEMENT_NODE) continue
+                when (localNameOf(c)) {
+                    "drawing", "pict" -> preservedMediaNodes.add(c.cloneNode(true))
+                    "AlternateContent" -> {
+                        val hasMedia = containsMediaTag(c)
+                        if (hasMedia) {
+                            preservedMediaNodes.add(c.cloneNode(true))
+                        }
+                    }
+                    else -> collectMediaNodes(c)
+                }
+            }
+        }
+        collectMediaNodes(paragraph)
+
         val toRemove = mutableListOf<Node>()
         val childList = paragraph.childNodes
         for (i in 0 until childList.length) {
@@ -838,10 +1166,28 @@ class DocxEngine {
         if (existingContent.breakBeforeText) {
             appendPageBreakRun(doc, paragraph, prefix)
         }
-        appendTextRuns(doc, paragraph, prefix, newText, resolvedRPr)
+        if (newText.isNotEmpty() || preservedMediaNodes.isEmpty()) {
+            appendTextRuns(doc, paragraph, prefix, newText, resolvedRPr)
+        }
+        for (mediaNode in preservedMediaNodes) {
+            val mediaRun = createElement(doc, prefix, "r")
+            mediaRun.appendChild(mediaNode)
+            paragraph.appendChild(mediaRun)
+        }
         if (existingContent.breakAfterText) {
             appendPageBreakRun(doc, paragraph, prefix)
         }
+    }
+
+    private fun containsMediaTag(node: Node): Boolean {
+        val list = node.childNodes
+        for (i in 0 until list.length) {
+            val c = list.item(i)
+            if (c.nodeType != Node.ELEMENT_NODE) continue
+            val name = localNameOf(c)
+            if (name == "drawing" || name == "pict" || containsMediaTag(c)) return true
+        }
+        return false
     }
 
     private fun appendPageBreakRun(doc: Document, paragraph: Element, prefix: String?) {

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -201,6 +202,7 @@ fun PdfViewerScreen(
     val activeSearchIndex by viewModel.activeSearchIndex.collectAsState()
     val activeSearchMatch by viewModel.activeSearchMatch.collectAsState()
     val pendingIncomingUri by viewModel.pendingIncomingUri.collectAsState()
+    val passwordPrompt by viewModel.passwordPrompt.collectAsState()
 
     if (showOnboarding && loadState is PdfLoadState.Idle) {
         OnboardingScreen(onFinish = onCompleteOnboarding)
@@ -1241,6 +1243,9 @@ fun PdfViewerScreen(
                                             onUpdateCell = { sheetIdx, row, col, newValue ->
                                                 viewModel.updateExcelCell(sheetIdx, row, col, newValue)
                                             },
+                                            onEditCell = { sheetIdx, row, col, newValue, format ->
+                                                viewModel.editExcelCell(sheetIdx, row, col, newValue, format)
+                                            },
                                             onAddRow = { sheetIdx, afterRow ->
                                                 viewModel.addExcelRow(sheetIdx, afterRow)
                                             },
@@ -1463,6 +1468,76 @@ fun PdfViewerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showGoToPageDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    passwordPrompt?.let { prompt ->
+        var passwordInput by remember { mutableStateOf("") }
+        var passwordVisible by remember { mutableStateOf(false) }
+        val focusRequester = remember { FocusRequester() }
+        val submit = {
+            if (passwordInput.isNotEmpty() && !prompt.checking) viewModel.submitPdfPassword(passwordInput)
+        }
+        LaunchedEffect(Unit) {
+            try { focusRequester.requestFocus() } catch (_: Exception) {}
+        }
+        AlertDialog(
+            onDismissRequest = { if (!prompt.checking) viewModel.cancelPdfPassword() },
+            title = { Text(stringResource(R.string.dialog_pdf_password_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.dialog_pdf_password_message), style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text(stringResource(R.string.dialog_pdf_password_label)) },
+                        singleLine = true,
+                        enabled = !prompt.checking,
+                        isError = prompt.wrongPassword,
+                        supportingText = if (prompt.wrongPassword) {
+                            { Text(stringResource(R.string.dialog_pdf_password_wrong)) }
+                        } else {
+                            null
+                        },
+                        visualTransformation = if (passwordVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) {
+                                        Icons.Default.VisibilityOff
+                                    } else {
+                                        Icons.Default.Visibility
+                                    },
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) R.string.cd_hide_password else R.string.cd_show_password
+                                    )
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { submit() }, enabled = passwordInput.isNotEmpty() && !prompt.checking) {
+                    if (prompt.checking) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(stringResource(R.string.action_unlock))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.cancelPdfPassword() }, enabled = !prompt.checking) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

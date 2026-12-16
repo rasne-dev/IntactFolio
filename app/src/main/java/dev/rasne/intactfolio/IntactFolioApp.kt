@@ -24,7 +24,7 @@ class IntactFolioApp : Application() {
                 // Yeni açılan bir belgenin dosyasını yanlışlıkla silmemek için yalnızca 1 dakikadan eski
                 // dosyalar silinir (önceki oturumdan kalanlar her zaman bundan eskidir).
                 val cutoff = System.currentTimeMillis() - 60_000L
-                val prefixes = listOf("opened_doc_", "sample_source_", "intact_work_", "undo_")
+                val prefixes = listOf("opened_doc_", "sample_source_", "intact_work_", "undo_", "blank_")
                 cacheDir.listFiles()?.forEach { f ->
                     if (f.isFile && f.lastModified() < cutoff && prefixes.any { f.name.startsWith(it) }) {
                         f.delete()

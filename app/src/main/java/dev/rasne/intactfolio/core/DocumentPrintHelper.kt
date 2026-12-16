@@ -1,9 +1,12 @@
 package dev.rasne.intactfolio.core
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
@@ -60,6 +63,16 @@ object DocumentPrintHelper {
             val spacingAfter: Float
         ) : WordPrintItem() {
             override val height: Float = layout.height + spacingAfter
+        }
+
+        data class ImageBlock(
+            val bitmap: Bitmap,
+            val drawW: Float,
+            val drawH: Float,
+            val alignment: String?,
+            val spacingAfter: Float
+        ) : WordPrintItem() {
+            override val height: Float = drawH + spacingAfter
         }
 
         data class TableRowBlock(
@@ -455,49 +468,73 @@ object DocumentPrintHelper {
             for (el in pageData.elements) {
                 when (el) {
                     is WordElement.WordParagraph -> {
-                        if (el.text.isBlank()) {
+                        if (el.text.isBlank() && el.images.isEmpty()) {
                             pushItem(WordPrintItem.BlankSpacer(10f))
                             continue
                         }
-                        val fontSize = when {
-                            el.headingLevel == 1 -> 18f
-                            el.headingLevel == 2 -> 15f
-                            el.headingLevel >= 3 -> 13f
-                            else -> 11f
-                        }
-                        val bold = el.isBold || el.isHeading
-                        val style = when {
-                            bold && el.isItalic -> Typeface.BOLD_ITALIC
-                            bold -> Typeface.BOLD
-                            el.isItalic -> Typeface.ITALIC
-                            else -> Typeface.NORMAL
-                        }
-                        val resolvedColor = el.colorHex?.takeIf { it.isNotBlank() }?.let { hex ->
-                            try {
-                                Color.parseColor("#${hex.trim().removePrefix("#")}")
-                            } catch (_: Exception) {
-                                Color.rgb(26, 28, 30)
+                        if (el.text.isNotBlank()) {
+                            val fontSize = when {
+                                el.headingLevel == 1 -> 18f
+                                el.headingLevel == 2 -> 15f
+                                el.headingLevel >= 3 -> 13f
+                                else -> 11f
                             }
-                        } ?: Color.rgb(26, 28, 30)
+                            val bold = el.isBold || el.isHeading
+                            val style = when {
+                                bold && el.isItalic -> Typeface.BOLD_ITALIC
+                                bold -> Typeface.BOLD
+                                el.isItalic -> Typeface.ITALIC
+                                else -> Typeface.NORMAL
+                            }
+                            val resolvedColor = el.colorHex?.takeIf { it.isNotBlank() }?.let { hex ->
+                                try {
+                                    Color.parseColor("#${hex.trim().removePrefix("#")}")
+                                } catch (_: Exception) {
+                                    Color.rgb(26, 28, 30)
+                                }
+                            } ?: Color.rgb(26, 28, 30)
 
-                        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = resolvedColor
-                            textSize = fontSize
-                            typeface = Typeface.create(Typeface.DEFAULT, style)
-                            isUnderlineText = el.isUnderline
+                            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = resolvedColor
+                                textSize = fontSize
+                                typeface = Typeface.create(Typeface.DEFAULT, style)
+                                isUnderlineText = el.isUnderline
+                            }
+                            val align = when (el.alignment?.lowercase()) {
+                                "center" -> Layout.Alignment.ALIGN_CENTER
+                                "right", "end" -> Layout.Alignment.ALIGN_OPPOSITE
+                                else -> Layout.Alignment.ALIGN_NORMAL
+                            }
+                            val layout = StaticLayout.Builder
+                                .obtain(el.text, 0, el.text.length, textPaint, contentW)
+                                .setAlignment(align)
+                                .setLineSpacing(2f, 1.15f)
+                                .build()
+                            val spacingAfter = if (el.isHeading) 10f else 7f
+                            pushItem(WordPrintItem.ParagraphBlock(layout = layout, spacingAfter = spacingAfter))
                         }
-                        val align = when (el.alignment?.lowercase()) {
-                            "center" -> Layout.Alignment.ALIGN_CENTER
-                            "right", "end" -> Layout.Alignment.ALIGN_OPPOSITE
-                            else -> Layout.Alignment.ALIGN_NORMAL
+                        for (img in el.images) {
+                            val bmp = decodeSampledBitmap(img.bytes, maxDimPx = 1600) ?: continue
+                            if (bmp.width <= 0 || bmp.height <= 0) continue
+                            val aspect = bmp.width.toFloat() / bmp.height.toFloat()
+                            val maxW = contentW.toFloat()
+                            val maxH = usableH * 0.9f
+                            var drawW = (img.widthPt?.takeIf { it > 4f } ?: maxW).coerceAtMost(maxW)
+                            var drawH = drawW / aspect
+                            if (drawH > maxH) {
+                                drawH = maxH
+                                drawW = (drawH * aspect).coerceAtMost(maxW)
+                            }
+                            pushItem(
+                                WordPrintItem.ImageBlock(
+                                    bitmap = bmp,
+                                    drawW = drawW,
+                                    drawH = drawH,
+                                    alignment = el.alignment,
+                                    spacingAfter = 8f
+                                )
+                            )
                         }
-                        val layout = StaticLayout.Builder
-                            .obtain(el.text, 0, el.text.length, textPaint, contentW)
-                            .setAlignment(align)
-                            .setLineSpacing(2f, 1.15f)
-                            .build()
-                        val spacingAfter = if (el.isHeading) 10f else 7f
-                        pushItem(WordPrintItem.ParagraphBlock(layout = layout, spacingAfter = spacingAfter))
                     }
                     is WordElement.WordTable -> {
                         val rows = el.rows
@@ -568,8 +605,10 @@ object DocumentPrintHelper {
             textSize = 9.5f
         }
 
+        val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         val marginLeft = renderPage.marginLeft
         val marginRight = renderPage.marginRight
+        val contentW = pageW - marginLeft - marginRight
         var y = renderPage.marginTop
         val contentClipBottom = pageH - 36f
 
@@ -585,6 +624,20 @@ object DocumentPrintHelper {
                     canvas.translate(marginLeft, y)
                     item.layout.draw(canvas)
                     canvas.restore()
+                    y += item.height
+                }
+                is WordPrintItem.ImageBlock -> {
+                    val left = when (item.alignment?.lowercase()) {
+                        "center" -> marginLeft + max(0f, (contentW - item.drawW) / 2f)
+                        "right", "end" -> marginLeft + max(0f, contentW - item.drawW)
+                        else -> marginLeft
+                    }
+                    canvas.drawBitmap(
+                        item.bitmap,
+                        null,
+                        RectF(left, y, left + item.drawW, y + item.drawH),
+                        bitmapPaint
+                    )
                     y += item.height
                 }
                 is WordPrintItem.TableRowBlock -> {
@@ -747,6 +800,23 @@ object DocumentPrintHelper {
         }
         canvas.drawText(drawnText, x, baseline, textPaint)
         canvas.restore()
+    }
+
+    private fun decodeSampledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sampleSize = 1
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sampleSize > maxDimPx) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun containsPage(ranges: Array<out PageRange>, pageIndex: Int): Boolean {

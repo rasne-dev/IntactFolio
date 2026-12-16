@@ -56,7 +56,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-call gradlew.bat testDebugUnitTest assembleRelease bundleRelease
+call "%~dp0gradlew.bat" testDebugUnitTest assembleRelease bundleRelease
 if errorlevel 1 (
     echo [ERROR] Gradle build or tests failed.
     exit /b 1

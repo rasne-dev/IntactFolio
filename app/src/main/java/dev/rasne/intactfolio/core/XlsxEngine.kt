@@ -1,6 +1,7 @@
 package dev.rasne.intactfolio.core
 
 import dev.rasne.intactfolio.model.ExcelCell
+import dev.rasne.intactfolio.model.ExcelCellFormat
 import dev.rasne.intactfolio.model.ExcelSheet
 import dev.rasne.intactfolio.model.ExcelWorkbookData
 import org.w3c.dom.Document
@@ -32,6 +33,20 @@ class XlsxEngine {
         private const val CONTENT_TYPES_ENTRY = "[Content_Types].xml"
         private const val SHARED_STRINGS_ENTRY = "xl/sharedStrings.xml"
         private const val CALC_CHAIN_ENTRY = "xl/calcChain.xml"
+        private const val STYLES_ENTRY = "xl/styles.xml"
+        private const val STYLES_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+        private const val STYLES_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"
+        private const val PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+        private const val CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+        private const val MINIMAL_STYLES_XML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+            "<styleSheet xmlns=\"$S_NS\">" +
+            "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>" +
+            "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>" +
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
+            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
+            "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>" +
+            "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
+            "</styleSheet>"
         private const val MIN_DISPLAY_ROWS = 12
         private const val MIN_DISPLAY_COLS = 6
 
@@ -74,11 +89,12 @@ class XlsxEngine {
                 throw IOException("Excel dosyası geçersiz: xl/workbook.xml bulunamadı.")
             }
             val sharedStrings = parseSharedStrings(zip)
+            val cellFormats = parseCellFormats(zip)
             val relsMap = parseWorkbookRels(zip)
             val sheetMetaList = parseWorkbookSheets(zip, relsMap)
 
             val sheets = sheetMetaList.mapIndexed { idx, (name, entryPath) ->
-                parseSheet(zip, idx, name, entryPath, sharedStrings)
+                parseSheet(zip, idx, name, entryPath, sharedStrings, cellFormats)
             }
             if (sheets.isEmpty()) {
                 throw IOException("Excel dosyasında çalışma sayfası bulunamadı.")
@@ -159,6 +175,210 @@ class XlsxEngine {
             updateDimensionIfPresent(root, sheetData)
         }
         parse(file)
+    }
+
+    /**
+     * Updates a cell's value (when [newValue] is not null) and/or its formatting in one step.
+     * Formatting clones the cell's current style so number formats, fills and borders are kept.
+     */
+    fun editCell(
+        file: File,
+        sheetIndex: Int,
+        row: Int,
+        col: Int,
+        newValue: String?,
+        format: ExcelCellFormat?
+    ): Result<ExcelWorkbookData> = runCatching {
+        var result: ExcelWorkbookData? = null
+        if (newValue != null) result = updateCell(file, sheetIndex, row, col, newValue).getOrThrow()
+        if (format != null) result = formatCell(file, sheetIndex, row, col, format).getOrThrow()
+        result ?: parse(file)
+    }
+
+    fun formatCell(
+        file: File,
+        sheetIndex: Int,
+        row: Int,
+        col: Int,
+        format: ExcelCellFormat
+    ): Result<ExcelWorkbookData> = runCatching {
+        require(row >= 1 && col >= 0) { "Geçersiz hücre konumu." }
+        val sheet = parse(file).sheets.getOrNull(sheetIndex)
+            ?: throw IllegalArgumentException("Çalışma sayfası bulunamadı ($sheetIndex).")
+        val cellRef = makeCellRef(row, col)
+
+        val replacements = mutableMapOf<String, ByteArray>()
+        ZipFile(file).use { zip ->
+            val sheetEntry = findZipEntry(zip, sheet.entryPath)
+                ?: throw IOException("Çalışma sayfası bulunamadı: ${sheet.entryPath}")
+            val sheetDoc = zip.getInputStream(sheetEntry).use { createSecureDocumentBuilder().parse(it) }
+            val root = sheetDoc.documentElement ?: throw IOException("Geçersiz worksheet XML.")
+            var sheetData = directElementChildren(root).firstOrNull { localNameOf(it) == "sheetData" }
+            if (sheetData == null) {
+                sheetData = createElement(sheetDoc, root.prefix, "sheetData")
+                root.appendChild(sheetData)
+            }
+            val prefix = sheetData.prefix ?: root.prefix
+            val cellEl = findOrCreateCell(sheetDoc, findOrCreateRow(sheetDoc, sheetData, prefix, row), prefix, cellRef, col)
+            val currentXf = cellEl.getAttribute("s").toIntOrNull() ?: 0
+
+            val stylesEntry = findZipEntry(zip, STYLES_ENTRY)
+            val stylesDoc = if (stylesEntry != null) {
+                zip.getInputStream(stylesEntry).use { createSecureDocumentBuilder().parse(it) }
+            } else {
+                // Some generators (and older blank files) omit styles.xml; add one and register it.
+                addStylesPartRegistration(zip, replacements)
+                createSecureDocumentBuilder().parse(MINIMAL_STYLES_XML.byteInputStream(Charsets.UTF_8))
+            }
+            val newXf = resolveStyleIndex(stylesDoc, currentXf, format)
+            if (newXf == 0) cellEl.removeAttribute("s") else cellEl.setAttribute("s", newXf.toString())
+
+            replacements[sheetEntry.name] = serializeXml(sheetDoc)
+            replacements[stylesEntry?.name ?: STYLES_ENTRY] = serializeXml(stylesDoc)
+        }
+        rewriteZipEntries(file, replacements)
+        parse(file)
+    }
+
+    private fun parseCellFormats(zip: ZipFile): List<ExcelCellFormat> {
+        val entry = findZipEntry(zip, STYLES_ENTRY) ?: return emptyList()
+        return try {
+            val doc = zip.getInputStream(entry).use { createSecureDocumentBuilder().parse(it) }
+            val root = doc.documentElement ?: return emptyList()
+            val fonts = childNamed(root, "fonts")?.let { f -> directElementChildren(f).filter { localNameOf(it) == "font" } }.orEmpty()
+            val xfs = childNamed(root, "cellXfs")?.let { x -> directElementChildren(x).filter { localNameOf(it) == "xf" } }.orEmpty()
+            xfs.map { xf ->
+                val font = xf.getAttribute("fontId").toIntOrNull()?.let { fonts.getOrNull(it) }
+                val align = childNamed(xf, "alignment")?.getAttribute("horizontal")?.lowercase()
+                ExcelCellFormat(
+                    isBold = font != null && isToggleOn(font, "b"),
+                    isItalic = font != null && isToggleOn(font, "i"),
+                    horizontalAlign = align?.takeIf { it == "left" || it == "center" || it == "right" }
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun isToggleOn(font: Element, tag: String): Boolean {
+        val el = childNamed(font, tag) ?: return false
+        val v = el.getAttribute("val")
+        return v.isEmpty() || v == "1" || v.equals("true", ignoreCase = true)
+    }
+
+    private fun childNamed(parent: Element, name: String): Element? =
+        directElementChildren(parent).firstOrNull { localNameOf(it) == name }
+
+    /** Returns the cellXfs index matching [baseXf] with [format] applied, reusing identical entries. */
+    private fun resolveStyleIndex(stylesDoc: Document, baseXf: Int, format: ExcelCellFormat): Int {
+        val root = stylesDoc.documentElement
+        val prefix = root.prefix
+        val fontsEl = childNamed(root, "fonts") ?: createElement(stylesDoc, prefix, "fonts").also {
+            root.insertBefore(it, root.firstChild)
+        }
+        val cellXfsEl = childNamed(root, "cellXfs") ?: createElement(stylesDoc, prefix, "cellXfs").also {
+            root.appendChild(it)
+        }
+        val fonts = directElementChildren(fontsEl).filter { localNameOf(it) == "font" }
+        val xfs = directElementChildren(cellXfsEl).filter { localNameOf(it) == "xf" }
+
+        val xf = (xfs.getOrNull(baseXf)?.cloneNode(true) as? Element) ?: createElement(stylesDoc, prefix, "xf").apply {
+            setAttributeNS(null, "numFmtId", "0"); setAttributeNS(null, "fontId", "0"); setAttributeNS(null, "fillId", "0")
+            setAttributeNS(null, "borderId", "0"); setAttributeNS(null, "xfId", "0")
+        }
+
+        // Font: clone the current one and set b/i in schema order (b, i must come first).
+        val baseFont = xf.getAttribute("fontId").toIntOrNull()?.let { fonts.getOrNull(it) }
+        val font = (baseFont?.cloneNode(true) as? Element) ?: createElement(stylesDoc, prefix, "font")
+        directElementChildren(font).filter { localNameOf(it) == "b" || localNameOf(it) == "i" }.forEach { font.removeChild(it) }
+        if (format.isItalic) font.insertBefore(createElement(stylesDoc, prefix, "i"), font.firstChild)
+        if (format.isBold) font.insertBefore(createElement(stylesDoc, prefix, "b"), font.firstChild)
+        var fontIndex = fonts.indexOfFirst { it.isEqualNode(font) }
+        if (fontIndex < 0) {
+            fontsEl.appendChild(font)
+            fontIndex = fonts.size
+            fontsEl.setAttributeNS(null, "count", (fonts.size + 1).toString())
+        }
+        xf.setAttributeNS(null, "fontId", fontIndex.toString())
+        if (fontIndex != 0) xf.setAttributeNS(null, "applyFont", "1") else xf.removeAttribute("applyFont")
+
+        // Alignment must be the first child of <xf>; keep vertical/wrap settings.
+        val alignment = childNamed(xf, "alignment") ?: createElement(stylesDoc, prefix, "alignment").also {
+            xf.insertBefore(it, xf.firstChild)
+        }
+        if (format.horizontalAlign != null) {
+            alignment.setAttributeNS(null, "horizontal", format.horizontalAlign)
+        } else {
+            alignment.removeAttribute("horizontal")
+        }
+        if (alignment.attributes.length == 0) {
+            xf.removeChild(alignment)
+            xf.removeAttribute("applyAlignment")
+        } else {
+            xf.setAttributeNS(null, "applyAlignment", "1")
+        }
+
+        val existing = xfs.indexOfFirst { it.isEqualNode(xf) }
+        if (existing >= 0) return existing
+        cellXfsEl.appendChild(xf)
+        cellXfsEl.setAttributeNS(null, "count", (xfs.size + 1).toString())
+        return xfs.size
+    }
+
+    private fun addStylesPartRegistration(zip: ZipFile, replacements: MutableMap<String, ByteArray>) {
+        findZipEntry(zip, WORKBOOK_RELS_ENTRY)?.let { relsEntry ->
+            val relsDoc = zip.getInputStream(relsEntry).use { createSecureDocumentBuilder().parse(it) }
+            val relsRoot = relsDoc.documentElement
+            val ids = directElementChildren(relsRoot).map { it.getAttribute("Id") }.toSet()
+            var n = ids.size + 1
+            while ("rId$n" in ids) n++
+            val rel = relsDoc.createElementNS(PKG_REL_NS, "Relationship")
+            rel.setAttribute("Id", "rId$n")
+            rel.setAttribute("Type", STYLES_REL_TYPE)
+            rel.setAttribute("Target", "styles.xml")
+            relsRoot.appendChild(rel)
+            replacements[relsEntry.name] = serializeXml(relsDoc)
+        }
+        findZipEntry(zip, CONTENT_TYPES_ENTRY)?.let { ctEntry ->
+            val ctDoc = zip.getInputStream(ctEntry).use { createSecureDocumentBuilder().parse(it) }
+            val override = ctDoc.createElementNS(CT_NS, "Override")
+            override.setAttribute("PartName", "/$STYLES_ENTRY")
+            override.setAttribute("ContentType", STYLES_CONTENT_TYPE)
+            ctDoc.documentElement.appendChild(override)
+            replacements[ctEntry.name] = serializeXml(ctDoc)
+        }
+    }
+
+    /** Rewrites the package replacing (or adding) the given entries; all other entries are copied as-is. */
+    private fun rewriteZipEntries(file: File, replacements: Map<String, ByteArray>) {
+        val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "xlsx_tmp_${System.nanoTime()}.xlsx")
+        var copiedSuccessfully = false
+        try {
+            ZipFile(file).use { zip ->
+                ZipOutputStream(FileOutputStream(tempFile)).use { zos ->
+                    val written = mutableSetOf<String>()
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        val replacement = replacements.entries.firstOrNull { it.key.equals(entry.name, ignoreCase = true) }
+                        if (replacement != null) {
+                            writeZipEntry(zos, entry.name, replacement.value)
+                            written.add(replacement.key)
+                        } else {
+                            zos.putNextEntry(ZipEntry(entry.name))
+                            zip.getInputStream(entry).use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                    }
+                    replacements.filterKeys { it !in written }.forEach { (name, data) -> writeZipEntry(zos, name, data) }
+                }
+            }
+            copiedSuccessfully = true
+            replaceFile(tempFile, file)
+        } finally {
+            if (!copiedSuccessfully && tempFile.exists()) tempFile.delete()
+        }
     }
 
     fun addRow(file: File, sheetIndex: Int, afterRow: Int): Result<ExcelWorkbookData> = runCatching {
@@ -675,7 +895,8 @@ class XlsxEngine {
         sheetIndex: Int,
         name: String,
         entryPath: String,
-        sharedStrings: List<String>
+        sharedStrings: List<String>,
+        cellFormats: List<ExcelCellFormat> = emptyList()
     ): ExcelSheet {
         val entry = findZipEntry(zip, entryPath)
             ?: throw IOException("Çalışma sayfası XML dosyası bulunamadı: $entryPath")
@@ -742,13 +963,17 @@ class XlsxEngine {
                     }
 
                     if (value.isNotEmpty() || formula != null) {
+                        val format = cellEl.getAttribute("s").toIntOrNull()?.let { cellFormats.getOrNull(it) }
                         cells[r to c] = ExcelCell(
                             row = r,
                             col = c,
                             ref = resolvedRef,
                             value = value,
                             formula = formula,
-                            isNumeric = isNumeric
+                            isNumeric = isNumeric,
+                            isBold = format?.isBold ?: false,
+                            isItalic = format?.isItalic ?: false,
+                            horizontalAlign = format?.horizontalAlign
                         )
                         actualMaxRow = max(actualMaxRow, r)
                         actualMaxCol = max(actualMaxCol, c)

@@ -337,6 +337,150 @@ class DocxEngineTest {
         )
     }
 
+    @Test
+    fun normalizeWordPath_resolvesRelativeAndParentTargets() {
+        assertEquals("word/media/image1.png", engine.normalizeWordPath("media/image1.png"))
+        assertEquals("word/media/image1.png", engine.normalizeWordPath("/word/media/image1.png"))
+        assertEquals("word/media/image1.png", engine.normalizeWordPath("../word/media/image1.png"))
+        assertEquals("word/media/image1.png", engine.normalizeWordPath("./media\\image1.png"))
+    }
+
+    @Test
+    fun parseAndUpdate_extractsDrawingPictTableImagesAndPreservesOnTextEdit() {
+        val file = tempFolder.newFile("with_images.docx")
+        val pngBytes = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52
+        )
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Default Extension="png" ContentType="image/png"/>
+                <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+            </Types>
+        """.trimIndent()
+        val rootRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+            </Relationships>
+        """.trimIndent()
+        val docRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+                <Relationship Id="rIdImg2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../word/media/image2.png"/>
+            </Relationships>
+        """.trimIndent()
+        val docXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                        xmlns:v="urn:schemas-microsoft-com:vml">
+                <w:body>
+                    <w:p>
+                        <w:r><w:t>Açıklama metni</w:t></w:r>
+                        <w:r>
+                            <mc:AlternateContent>
+                                <mc:Choice Requires="wps">
+                                    <w:drawing>
+                                        <wp:inline>
+                                            <wp:extent cx="2540000" cy="1270000"/>
+                                            <a:blip r:embed="rIdImg1"/>
+                                        </wp:inline>
+                                    </w:drawing>
+                                </mc:Choice>
+                                <mc:Fallback>
+                                    <w:pict>
+                                        <v:shape style="width:200pt;height:100pt">
+                                            <v:imagedata r:id="rIdImg1"/>
+                                        </v:shape>
+                                    </w:pict>
+                                </mc:Fallback>
+                            </mc:AlternateContent>
+                        </w:r>
+                    </w:p>
+                    <w:p>
+                        <w:r><w:br w:type="page"/></w:r>
+                        <w:r>
+                            <w:pict>
+                                <v:shape style="width:120pt;height:80pt">
+                                    <v:imagedata r:id="rIdImg2"/>
+                                </v:shape>
+                            </w:pict>
+                        </w:r>
+                    </w:p>
+                    <w:tbl>
+                        <w:tr>
+                            <w:tc>
+                                <w:p>
+                                    <w:r>
+                                        <w:drawing>
+                                            <wp:inline>
+                                                <wp:extent cx="1270000" cy="1270000"/>
+                                                <a:blip r:embed="rIdImg1"/>
+                                            </wp:inline>
+                                        </w:drawing>
+                                    </w:r>
+                                </w:p>
+                            </w:tc>
+                        </w:tr>
+                    </w:tbl>
+                    <w:sectPr/>
+                </w:body>
+            </w:document>
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(file)).use { zos ->
+            fun putText(name: String, text: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(text.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+            fun putBytes(name: String, data: ByteArray) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(data)
+                zos.closeEntry()
+            }
+            putText("[Content_Types].xml", contentTypes)
+            putText("_rels/.rels", rootRels)
+            putText("word/_rels/document.xml.rels", docRels)
+            putText("word/document.xml", docXml)
+            putBytes("word/media/image1.png", pngBytes)
+            putBytes("word/media/image2.png", pngBytes)
+        }
+
+        val doc = engine.parse(file)
+        assertEquals(2, doc.pages.size)
+
+        val paragraphs = doc.elements.filterIsInstance<WordElement.WordParagraph>()
+        assertEquals(2, paragraphs.size)
+        // AlternateContent should yield only 1 image (Choice only, not duplicated by Fallback)
+        assertEquals(1, paragraphs[0].images.size)
+        assertEquals(200f, paragraphs[0].images[0].widthPt ?: 0f, 0.5f)
+        assertEquals(100f, paragraphs[0].images[0].heightPt ?: 0f, 0.5f)
+
+        // Page 2 image-only paragraph with page break must be preserved
+        assertEquals(1, paragraphs[1].images.size)
+        assertEquals(120f, paragraphs[1].images[0].widthPt ?: 0f, 0.5f)
+        assertEquals(80f, paragraphs[1].images[0].heightPt ?: 0f, 0.5f)
+
+        // Table cell image extracted
+        val table = doc.elements.filterIsInstance<WordElement.WordTable>().single()
+        assertEquals(1, table.rows[0].cells[0].images.size)
+
+        // Editing text of paragraph 0 must preserve its embedded image
+        val updated = engine.updateParagraph(file, paragraphs[0].bodyIndex, "Güncellenmiş açıklama").getOrThrow()
+        val updatedFirst = updated.elements.filterIsInstance<WordElement.WordParagraph>().first()
+        assertEquals("Güncellenmiş açıklama", updatedFirst.text)
+        assertEquals(1, updatedFirst.images.size)
+    }
+
     private fun createDocxWithExtraEntry(target: File) {
         val contentTypes = """
             <?xml version="1.0" encoding="UTF-8" standalone="yes"?>

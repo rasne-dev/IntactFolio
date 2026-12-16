@@ -58,6 +58,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.font.FontStyle
+import dev.rasne.intactfolio.model.ExcelCellFormat
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +86,7 @@ fun ExcelWorkbookView(
     highlightedCell: Pair<Int, Int>? = null,
     onSelectSheet: (Int) -> Unit,
     onUpdateCell: (sheetIndex: Int, row: Int, col: Int, newValue: String) -> Unit,
+    onEditCell: (sheetIndex: Int, row: Int, col: Int, newValue: String?, format: ExcelCellFormat?) -> Unit,
     onAddRow: (sheetIndex: Int, afterRow: Int) -> Unit,
     onDeleteRow: (sheetIndex: Int, row: Int) -> Unit,
     onAddColumn: (sheetIndex: Int, afterCol: Int) -> Unit,
@@ -520,13 +524,28 @@ fun ExcelWorkbookView(
                                         }
                                     }
                                     .padding(horizontal = 8.dp),
-                                contentAlignment = if (cell?.isNumeric == true) Alignment.CenterEnd else Alignment.CenterStart
+                                contentAlignment = when (cell?.horizontalAlign) {
+                                    "center" -> Alignment.Center
+                                    "right" -> Alignment.CenterEnd
+                                    "left" -> Alignment.CenterStart
+                                    else -> if (cell?.isNumeric == true) Alignment.CenterEnd else Alignment.CenterStart
+                                }
                             ) {
                                 Text(
                                     text = cell?.value ?: "",
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (rowNum == 1) FontWeight.SemiBold else FontWeight.Normal,
-                                    textAlign = if (cell?.isNumeric == true) TextAlign.End else TextAlign.Start,
+                                    fontWeight = when {
+                                        cell?.isBold == true -> FontWeight.Bold
+                                        rowNum == 1 -> FontWeight.SemiBold
+                                        else -> FontWeight.Normal
+                                    },
+                                    fontStyle = if (cell?.isItalic == true) FontStyle.Italic else FontStyle.Normal,
+                                    textAlign = when (cell?.horizontalAlign) {
+                                        "center" -> TextAlign.Center
+                                        "right" -> TextAlign.End
+                                        "left" -> TextAlign.Start
+                                        else -> if (cell?.isNumeric == true) TextAlign.End else TextAlign.Start
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -542,6 +561,13 @@ fun ExcelWorkbookView(
         val existing = activeSheet.cells[coord.row to coord.col]
         val initialText = editingInitialDraft ?: existing?.formula?.let { "=$it" } ?: existing?.value ?: ""
         var input by remember(coord, safeSheetIndex, editingInitialDraft) { mutableStateOf(initialText) }
+        val initialFormat = ExcelCellFormat(
+            isBold = existing?.isBold ?: false,
+            isItalic = existing?.isItalic ?: false,
+            horizontalAlign = existing?.horizontalAlign
+        )
+        var cellFormat by remember(coord, safeSheetIndex) { mutableStateOf(initialFormat) }
+        val sourceText = existing?.formula?.let { "=$it" } ?: existing?.value ?: ""
         val focusRequester = remember(coord, safeSheetIndex) { FocusRequester() }
         val ref = XlsxEngine.makeCellRef(coord.row, coord.col)
 
@@ -571,6 +597,29 @@ fun ExcelWorkbookView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
+                    )
+
+                    Text(
+                        text = stringResource(R.string.label_cell_format),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = cellFormat.isBold,
+                            onClick = { cellFormat = cellFormat.copy(isBold = !cellFormat.isBold) },
+                            label = { Text(stringResource(R.string.style_bold), fontWeight = FontWeight.Bold) }
+                        )
+                        FilterChip(
+                            selected = cellFormat.isItalic,
+                            onClick = { cellFormat = cellFormat.copy(isItalic = !cellFormat.isItalic) },
+                            label = { Text(stringResource(R.string.style_italic), fontStyle = FontStyle.Italic) }
+                        )
+                    }
+                    CompactHorizontalAlignRow(
+                        selectedAlign = cellFormat.horizontalAlign,
+                        onAlignSelected = { cellFormat = cellFormat.copy(horizontalAlign = it) },
+                        allowDeselect = true
                     )
 
                     Text(
@@ -636,7 +685,11 @@ fun ExcelWorkbookView(
                 TextButton(
                     onClick = {
                         closeDialog()
-                        onUpdateCell(safeSheetIndex, coord.row, coord.col, input)
+                        val newValue = input.takeIf { it != sourceText }
+                        val newFormat = cellFormat.takeIf { it != initialFormat }
+                        if (newValue != null || newFormat != null) {
+                            onEditCell(safeSheetIndex, coord.row, coord.col, newValue, newFormat)
+                        }
                     }
                 ) {
                     Text(stringResource(R.string.action_save))

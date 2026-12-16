@@ -10,6 +10,9 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
@@ -21,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 import java.util.UUID
 
 class PdfEngine(private val context: Context) {
@@ -35,6 +39,8 @@ class PdfEngine(private val context: Context) {
     companion object {
         /** Tek bir sayfa bitmap'i için piksel bütçesi (~48 MB ARGB_8888). Büyük sayfalarda OOM'u önler. */
         private const val MAX_RENDER_PIXELS = 12_000_000L
+        private const val A4_ASPECT_RATIO = 595.3f / 841.9f
+        private const val MIN_FIT_FONT_SIZE = 6f
 
         /**
          * Örneklenen ARGB piksellerinin kanal bazlı medyanını 0..1 RGB üçlüsü olarak hesaplar.
@@ -77,16 +83,17 @@ class PdfEngine(private val context: Context) {
             val renderer = nativeRenderer ?: return@withContext emptyMap()
             val ratios = HashMap<Int, Float>(renderer.pageCount)
             for (index in 0 until renderer.pageCount) {
-                val page = renderer.openPage(index)
-                try {
-                    val ratio = if (page.height > 0 && page.width > 0) {
-                        page.width.toFloat() / page.height.toFloat()
-                    } else {
-                        595.3f / 841.9f
+                // A single unreadable page must not abort the whole document; fall back to A4.
+                ratios[index] = try {
+                    renderer.openPage(index).use { page ->
+                        if (page.height > 0 && page.width > 0) {
+                            page.width.toFloat() / page.height.toFloat()
+                        } else {
+                            A4_ASPECT_RATIO
+                        }
                     }
-                    ratios[index] = ratio
-                } finally {
-                    page.close()
+                } catch (_: Exception) {
+                    A4_ASPECT_RATIO
                 }
             }
             return@withContext ratios
@@ -116,7 +123,12 @@ class PdfEngine(private val context: Context) {
             val renderer = nativeRenderer ?: return@withContext null
             if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withContext null
 
-            val page = renderer.openPage(pageIndex)
+            // Callers (edit/undo flows) are not guarded; a render failure must surface as null, not crash.
+            val page = try {
+                renderer.openPage(pageIndex)
+            } catch (_: Exception) {
+                return@withContext null
+            }
             try {
                 // Poster/plan gibi çok büyük sayfalarda bellek taşmasını önlemek için ölçeği sınırla
                 var scale = PageGeometry.cappedRenderScale(page.width, page.height, densityMultiplier, MAX_RENDER_PIXELS)
@@ -129,7 +141,12 @@ class PdfEngine(private val context: Context) {
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(Color.WHITE)
 
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        try {
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        } catch (_: Exception) {
+                            bitmap.recycle()
+                            return@withContext null
+                        }
                         return@withContext bitmap
                     } catch (_: OutOfMemoryError) {
                         // Bellek yetmedi: yarı çözünürlükle bir kez daha dene
@@ -490,6 +507,17 @@ class PdfEngine(private val context: Context) {
                                 }
                             }
 
+                            // Aligned or resized text is not limited to its old box; keep it inside the page.
+                            val availableWidth = if (operation.horizontalAlign != null) {
+                                pageWidth * 0.84f
+                            } else {
+                                pageWidth * 0.96f - bounds.left
+                            }
+                            if (availableWidth > 1f && textWidth > availableWidth) {
+                                targetFontSize = (targetFontSize * availableWidth / textWidth).coerceAtLeast(MIN_FIT_FONT_SIZE)
+                                textWidth = measureTextWidth(font, textToWrite, targetFontSize)
+                            }
+
                             val targetX = when (operation.horizontalAlign?.lowercase()) {
                                 "left" -> (pageWidth * 0.08f).coerceIn(0f, (pageWidth - textWidth).coerceAtLeast(0f))
                                 "center" -> ((pageWidth - textWidth) / 2f).coerceIn(0f, (pageWidth - textWidth).coerceAtLeast(0f))
@@ -601,17 +629,14 @@ class PdfEngine(private val context: Context) {
 
                         val cleanedText = normalizeControlChars(text)
                         val textToWrite = if (isUnicodeFont) cleanedText else sanitizeForType1(cleanedText)
-                        val targetFontSize = if (fontSize > 0f) fontSize else 14f
+                        var targetFontSize = if (fontSize > 0f) fontSize else 14f
 
-                        val textWidth = try {
-                            font.getStringWidth(textToWrite) / 1000f * targetFontSize
-                        } catch (e: Exception) {
-                            val san = sanitizeForType1(textToWrite)
-                            try {
-                                font.getStringWidth(san) / 1000f * targetFontSize
-                            } catch (_: Exception) {
-                                san.length * targetFontSize * 0.5f
-                            }
+                        var textWidth = measureTextWidth(font, textToWrite, targetFontSize)
+                        // Long single-line text would run off the page: shrink it to the printable width.
+                        val availableWidth = pageWidth * 0.84f
+                        if (textWidth > availableWidth) {
+                            targetFontSize = (targetFontSize * availableWidth / textWidth).coerceAtLeast(MIN_FIT_FONT_SIZE)
+                            textWidth = measureTextWidth(font, textToWrite, targetFontSize)
                         }
 
                         val normWidth = (textWidth / pageWidth).coerceIn(0f, 1f)
@@ -619,7 +644,8 @@ class PdfEngine(private val context: Context) {
                             "left" -> 0.08f.coerceIn(0f, (1f - normWidth).coerceAtLeast(0f))
                             "center" -> ((1f - normWidth) / 2f).coerceIn(0f, 1f)
                             "right" -> (0.92f - normWidth).coerceIn(0f, (1f - normWidth).coerceAtLeast(0f))
-                            else -> normX.coerceIn(0f, 1f)
+                            // Keep the tapped position, but pull the line back so it ends inside the page.
+                            else -> normX.coerceIn(0f, (0.96f - normWidth).coerceAtLeast(0f))
                         }
 
                         val x = resolvedNormX * pageWidth
@@ -926,6 +952,60 @@ class PdfEngine(private val context: Context) {
                 } catch (_: Exception) {}
                 return@withContext Result.failure(e)
             }
+        }
+    }
+
+    private fun measureTextWidth(font: PDFont, text: String, fontSize: Float): Float = try {
+        font.getStringWidth(text) / 1000f * fontSize
+    } catch (_: Exception) {
+        try {
+            font.getStringWidth(sanitizeForType1(text)) / 1000f * fontSize
+        } catch (_: Exception) {
+            text.length * fontSize * 0.5f
+        }
+    }
+
+    /** True only when the file needs a user (open) password; owner-only restrictions open without one. */
+    suspend fun requiresPassword(file: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            PDDocument.load(file).close()
+            false
+        } catch (_: InvalidPasswordException) {
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Replaces [file] with a decrypted copy so PdfRenderer and live editing can work on it.
+     * The decrypted copy lives only in the app-private cache. Returns false on a wrong password.
+     */
+    suspend fun decryptInPlace(file: File, password: String): Boolean = withContext(Dispatchers.IO) {
+        val temp = File(file.parentFile, "${file.name}.dec")
+        try {
+            PDDocument.load(file, password).use { doc ->
+                doc.isAllSecurityToBeRemoved = true
+                doc.save(temp)
+            }
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+            true
+        } catch (_: InvalidPasswordException) {
+            temp.delete()
+            false
+        }
+    }
+
+    /** Writes [source] to [output] protected again with [password] (AES-256, all permissions kept). */
+    fun writeEncrypted(source: File, output: OutputStream, password: String) {
+        PDDocument.load(source).use { doc ->
+            val policy = StandardProtectionPolicy(password, password, AccessPermission())
+            policy.encryptionKeyLength = 256
+            doc.protect(policy)
+            doc.save(output)
         }
     }
 

@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import dev.rasne.intactfolio.core.DocxEngine
 import dev.rasne.intactfolio.core.PdfEngine
 import dev.rasne.intactfolio.core.XlsxEngine
 import dev.rasne.intactfolio.model.DocumentType
+import dev.rasne.intactfolio.model.ExcelCellFormat
 import dev.rasne.intactfolio.model.ExcelWorkbookData
 import dev.rasne.intactfolio.model.PdfLoadState
 import dev.rasne.intactfolio.model.PdfTextBlock
@@ -37,6 +39,16 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipFile
 
+/** Shown while a password-protected PDF waits for its open password. */
+data class PdfPasswordPrompt(val wrongPassword: Boolean = false, val checking: Boolean = false)
+
+private data class PendingPasswordOpen(
+    val file: File,
+    val title: String,
+    val generation: Long,
+    val initialMode: ViewerMode
+)
+
 private data class UndoSnapshot(
     val file: File,
     val blocksMap: Map<Int, List<PdfTextBlock>>,
@@ -50,6 +62,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         const val MAX_UNDO_STEPS = 20
         const val MAX_UNDO_BYTES = 256L * 1024L * 1024L
         const val MAX_CACHED_PAGES = 5
+        const val LOG_TAG = "IntactFolio"
     }
 
     private val engine = PdfEngine(application)
@@ -146,6 +159,14 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingIncomingUri = MutableStateFlow<Uri?>(null)
     val pendingIncomingUri: StateFlow<Uri?> = _pendingIncomingUri.asStateFlow()
 
+    private val _passwordPrompt = MutableStateFlow<PdfPasswordPrompt?>(null)
+    val passwordPrompt: StateFlow<PdfPasswordPrompt?> = _passwordPrompt.asStateFlow()
+
+    private var pendingPasswordOpen: PendingPasswordOpen? = null
+
+    // Kept in memory only: the working copy is decrypted, saved/shared copies are re-protected with it.
+    private var documentPassword: String? = null
+
     private var revisionCounter = 0L
     private val _revision = MutableStateFlow(0L)
     private val _savedRevision = MutableStateFlow(0L)
@@ -202,6 +223,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         return if (args.isEmpty()) localizedContext.getString(id) else localizedContext.getString(id, *args)
     }
 
+    /** Logs the technical cause and returns only the plain, user-facing message. */
+    private fun errorText(@StringRes id: Int, cause: Throwable): String {
+        Log.w(LOG_TAG, "Operation failed", cause)
+        return str(id)
+    }
+
     private fun postStatus(message: String, undoable: Boolean = false) {
         _statusUndoable.value = undoable
         _statusMessage.value = message
@@ -237,6 +264,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createBlankDocument(docType: DocumentType) {
         val generation = ++documentGeneration
+        resetPasswordState()
         viewModelScope.launch {
             _loadState.value = PdfLoadState.Loading
             try {
@@ -260,7 +288,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 openFile(blankFile, title, docType, generation, startInEditMode = true)
             } catch (e: Exception) {
                 if (generation == documentGeneration) {
-                    _loadState.value = PdfLoadState.Error(str(R.string.err_create_blank, e.message ?: ""))
+                    _loadState.value = PdfLoadState.Error(errorText(R.string.err_create_blank, e))
                 }
             }
         }
@@ -268,6 +296,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openFromUri(uri: Uri) {
         val generation = ++documentGeneration
+        resetPasswordState()
         viewModelScope.launch {
             _loadState.value = PdfLoadState.Loading
             var tempFile: File? = null
@@ -402,7 +431,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
         is java.io.FileNotFoundException -> str(R.string.err_file_not_found)
         is java.io.IOException -> str(R.string.err_file_corrupt)
-        else -> str(R.string.err_open_generic, e.message ?: "")
+        else -> errorText(R.string.err_open_generic, e)
     }
 
     private suspend fun openFile(
@@ -434,6 +463,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         clearUndoHistory()
         resetRevisions()
         resetSearch()
+        resetPasswordState()
         _selectedBlock.value = null
         resetPdfCaches()
         _wordDocument.value = null
@@ -451,22 +481,21 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
 
         when (docType) {
             DocumentType.PDF -> {
-                val count = engine.openFile(workFile)
-                if (generation != documentGeneration) return
-                if (count == 0) {
-                    _loadState.value = PdfLoadState.Error(str(R.string.err_pdf_no_pages))
-                    return
+                val count = try {
+                    engine.openFile(workFile)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // PdfRenderer cannot open encrypted files; ask for the password instead of failing.
+                    if (generation == documentGeneration && engine.requiresPassword(workFile)) {
+                        if (generation != documentGeneration) return
+                        pendingPasswordOpen = PendingPasswordOpen(workFile, title, generation, initialMode)
+                        _passwordPrompt.value = PdfPasswordPrompt()
+                        return
+                    }
+                    throw e
                 }
-                val ratios = engine.getPageAspectRatios()
-                if (generation != documentGeneration) return
-                _pageAspectRatios.value = ratios
-                _totalPages.value = count
-                _currentPage.value = 0
-                _editCount.value = 0
-                _viewerMode.value = initialMode
-                _loadState.value = PdfLoadState.Success(count, title, DocumentType.PDF)
-                ensurePdfPageLoaded(0)
-                if (count > 1) ensurePdfPageLoaded(1)
+                finishOpeningPdf(count, title, generation, initialMode)
             }
             DocumentType.DOCX -> {
                 val docData = withContext(Dispatchers.IO) { docxEngine.parse(workFile) }
@@ -490,6 +519,84 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 _viewerMode.value = initialMode
                 _loadState.value = PdfLoadState.Success(workbookData.sheets.size, title, DocumentType.XLSX)
             }
+        }
+    }
+
+    private suspend fun finishOpeningPdf(count: Int, title: String, generation: Long, initialMode: ViewerMode) {
+        if (generation != documentGeneration) return
+        if (count == 0) {
+            _loadState.value = PdfLoadState.Error(str(R.string.err_pdf_no_pages))
+            return
+        }
+        val ratios = engine.getPageAspectRatios()
+        if (generation != documentGeneration) return
+        _pageAspectRatios.value = ratios
+        _totalPages.value = count
+        _currentPage.value = 0
+        _editCount.value = 0
+        _viewerMode.value = initialMode
+        _loadState.value = PdfLoadState.Success(count, title, DocumentType.PDF)
+        ensurePdfPageLoaded(0)
+        if (count > 1) ensurePdfPageLoaded(1)
+    }
+
+    fun submitPdfPassword(password: String) {
+        val pending = pendingPasswordOpen ?: return
+        if (pending.generation != documentGeneration || _passwordPrompt.value?.checking == true) return
+        _passwordPrompt.value = PdfPasswordPrompt(checking = true)
+        viewModelScope.launch {
+            val unlocked = try {
+                engine.decryptInPlace(pending.file, password)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Decrypt failed", e)
+                null
+            }
+            if (pending.generation != documentGeneration) return@launch
+            when (unlocked) {
+                false -> _passwordPrompt.value = PdfPasswordPrompt(wrongPassword = true)
+                null -> {
+                    resetPasswordState()
+                    _loadState.value = PdfLoadState.Error(str(R.string.err_file_corrupt))
+                }
+                true -> {
+                    pendingPasswordOpen = null
+                    _passwordPrompt.value = null
+                    documentPassword = password
+                    try {
+                        val count = engine.openFile(pending.file)
+                        finishOpeningPdf(count, pending.title, pending.generation, pending.initialMode)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (pending.generation == documentGeneration) {
+                            _loadState.value = PdfLoadState.Error(friendlyOpenError(e))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelPdfPassword() {
+        if (pendingPasswordOpen == null) return
+        closeDocument()
+    }
+
+    private fun resetPasswordState() {
+        pendingPasswordOpen = null
+        _passwordPrompt.value = null
+        documentPassword = null
+    }
+
+    /** Copies the working file to [output], re-applying the original password for protected PDFs. */
+    private fun writeDocumentTo(source: File, output: java.io.OutputStream) {
+        val password = documentPassword
+        if (password != null && _documentType.value == DocumentType.PDF) {
+            engine.writeEncrypted(source, output, password)
+        } else {
+            source.inputStream().use { input -> input.copyTo(output) }
         }
     }
 
@@ -535,7 +642,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 if (activeDocumentGeneration == documentGeneration && pageIndex == _currentPage.value) {
-                    postStatus(str(R.string.err_page_load, e.message ?: ""))
+                    postStatus(errorText(R.string.err_page_load, e))
                 }
             } finally {
                 if (activeDocumentGeneration == documentGeneration) {
@@ -885,7 +992,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 if (_currentPage.value == pageIndex) {
                     _textBlocks.value = listBeforeEdit
                 }
-                postStatus(str(R.string.err_edit_failed, err.message ?: ""))
+                postStatus(errorText(R.string.err_edit_failed, err))
             }
             _isEditing.value = false
         }
@@ -952,7 +1059,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_add_text_failed, err.message ?: ""))
+                postStatus(errorText(R.string.err_add_text_failed, err))
             }
             _isEditing.value = false
         }
@@ -1005,7 +1112,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_move_text_failed, err.message ?: ""))
+                postStatus(errorText(R.string.err_move_text_failed, err))
             }
             _isEditing.value = false
         }
@@ -1060,7 +1167,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_add_page_failed, err.message ?: ""))
+                postStatus(errorText(R.string.err_add_page_failed, err))
             }
             _isEditing.value = false
         }
@@ -1117,7 +1224,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeDocumentGeneration != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_delete_page_failed, err.message ?: ""))
+                postStatus(errorText(R.string.err_delete_page_failed, err))
             }
             _isEditing.value = false
         }
@@ -1231,7 +1338,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_word_edit, err.message ?: ""))
+                postStatus(errorText(R.string.err_word_edit, err))
             }
             _isEditing.value = false
         }
@@ -1250,6 +1357,14 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
     fun updateExcelCell(sheetIndex: Int, row: Int, col: Int, newValue: String) {
         runExcelEdit(R.string.status_cell_updated) { file ->
             xlsxEngine.updateCell(file, sheetIndex, row, col, newValue)
+        }
+    }
+
+    /** Saves a cell's new value (null = unchanged) and formatting (null = unchanged) as one undo step. */
+    fun editExcelCell(sheetIndex: Int, row: Int, col: Int, newValue: String?, format: ExcelCellFormat?) {
+        if (newValue == null && format == null) return
+        runExcelEdit(if (newValue != null) R.string.status_cell_updated else R.string.status_cell_formatted) { file ->
+            xlsxEngine.editCell(file, sheetIndex, row, col, newValue, format)
         }
     }
 
@@ -1318,7 +1433,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 if (activeGen != documentGeneration) return@onFailure
                 discardSnapshot(snapshot)
-                postStatus(str(R.string.err_excel_edit, err.message ?: ""))
+                postStatus(errorText(R.string.err_excel_edit, err))
             }
             _isEditing.value = false
         }
@@ -1409,7 +1524,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                postStatus(str(R.string.err_undo_failed, e.message ?: ""))
+                postStatus(errorText(R.string.err_undo_failed, e))
             } finally {
                 _isEditing.value = false
             }
@@ -1494,6 +1609,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         documentTitle = ""
         resetRevisions()
         resetSearch()
+        resetPasswordState()
         _selectedBlock.value = null
         _wordDocument.value = null
         _wordScrollRequest.value = null
@@ -1527,6 +1643,21 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         return "${sanitizedBaseTitle()}.${extension}"
     }
 
+    /**
+     * Plain "w" does not truncate on some providers (Android 10+), so overwriting a larger
+     * existing file would leave trailing bytes and corrupt the saved document.
+     */
+    private fun openTruncatingOutputStream(destination: Uri): java.io.OutputStream? {
+        val resolver = getApplication<Application>().contentResolver
+        return try {
+            resolver.openOutputStream(destination, "wt")
+        } catch (_: IllegalArgumentException) {
+            resolver.openOutputStream(destination)
+        } catch (_: java.io.FileNotFoundException) {
+            resolver.openOutputStream(destination)
+        }
+    }
+
     fun exportAsPdfToDestination(destination: Uri) {
         if (_isEditing.value || _isSaving.value) {
             postStatus(str(R.string.status_operation_in_progress))
@@ -1544,7 +1675,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             var success = false
             withContext(Dispatchers.IO) {
                 try {
-                    getApplication<Application>().contentResolver.openOutputStream(destination)?.use { output ->
+                    openTruncatingOutputStream(destination)?.use { output ->
                         when (docType) {
                             DocumentType.DOCX -> DocumentPrintHelper.exportWordToPdf(getApplication(), wordDoc!!, output)
                             DocumentType.XLSX -> DocumentPrintHelper.exportExcelToPdf(getApplication(), workbook!!, output)
@@ -1553,7 +1684,7 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     } ?: throw IllegalStateException(str(R.string.err_save_location))
                     success = true
                 } catch (e: Exception) {
-                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
+                    postStatus(errorText(R.string.err_save_failed, e))
                 }
             }
             _isSaving.value = false
@@ -1577,12 +1708,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             var success = false
             withContext(Dispatchers.IO) {
                 try {
-                    getApplication<Application>().contentResolver.openOutputStream(destination)?.use { output ->
+                    openTruncatingOutputStream(destination)?.use { output ->
                         DocumentPrintHelper.exportExcelSheetToCsv(sheet, output)
                     } ?: throw IllegalStateException(str(R.string.err_save_location))
                     success = true
                 } catch (e: Exception) {
-                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
+                    postStatus(errorText(R.string.err_save_failed, e))
                 }
             }
             _isSaving.value = false
@@ -1610,14 +1741,12 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             var success = false
             withContext(Dispatchers.IO) {
                 try {
-                    getApplication<Application>().contentResolver.openOutputStream(destination)?.use { output ->
-                        activeWorkFile.inputStream().use { input ->
-                            input.copyTo(output)
-                        }
+                    openTruncatingOutputStream(destination)?.use { output ->
+                        writeDocumentTo(activeWorkFile, output)
                     } ?: throw IllegalStateException(str(R.string.err_save_location))
                     success = true
                 } catch (e: Exception) {
-                    postStatus(str(R.string.err_save_failed, e.message ?: ""))
+                    postStatus(errorText(R.string.err_save_failed, e))
                 }
             }
             _isSaving.value = false
@@ -1648,9 +1777,10 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                     dir.mkdirs()
                     dir.listFiles()?.forEach { it.delete() }
                     val target = File(dir, suggestedFileName())
-                    source.copyTo(target, overwrite = true)
+                    FileOutputStream(target).use { output -> writeDocumentTo(source, output) }
                     target
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Share copy failed", e)
                     null
                 }
             }

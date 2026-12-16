@@ -85,7 +85,7 @@
     <string name="new_pdf_title">New PDF</string>
     <string name="new_docx_title">New DOCX</string>
     <string name="new_xlsx_title">New XLSX</string>
-    <string name="err_create_blank">Could not create document: %1$s</string>
+    <string name="err_create_blank">Could not create the document. Please try again.</string>
 
     <!-- Loading / Saving / Error / Banners -->
     <string name="loading_document">Processing Document…</string>
@@ -187,7 +187,7 @@
     <string name="dialog_delete_page_title">Delete current page?</string>
     <string name="dialog_delete_page_body" tools:ignore="PluralsCandidate">Page %1$d will be removed from the document. You can undo this action.</string>
     <string name="status_page_deleted">Page deleted</string>
-    <string name="err_delete_page_failed">Failed to delete page: %1$s</string>
+    <string name="err_delete_page_failed">Could not delete the page. Please try again.</string>
     <string name="menu_add_table">Add Table (3×3)</string>
     <string name="status_table_added">Table added</string>
     <string name="menu_export_pdf">Save as PDF</string>
@@ -237,37 +237,46 @@
     <string name="err_password_protected">This document is password-protected. Password-protected files are not supported yet.</string>
     <string name="err_file_not_found">File not found or permission denied.</string>
     <string name="err_file_corrupt">Could not read the document. The file may be corrupted or unsupported.</string>
-    <string name="err_open_generic">Could not open file: %1$s</string>
+    <string name="err_open_generic">Could not open the file. It may be damaged or unsupported.</string>
     <string name="err_pdf_no_pages">Could not read the PDF file or no pages found.</string>
     <string name="err_page_oom">Could not render page (low memory).</string>
-    <string name="err_page_load">Could not load page: %1$s</string>
+    <string name="err_page_load">Could not load the page.</string>
     <string name="status_text_deleted">Text deleted</string>
     <string name="status_text_updated">Text updated</string>
-    <string name="err_edit_failed">Edit failed: %1$s</string>
+    <string name="err_edit_failed">Could not apply the change. Please try again.</string>
     <string name="status_text_added">New text added</string>
-    <string name="err_add_text_failed">Failed to add text: %1$s</string>
+    <string name="err_add_text_failed">Could not add text. Please try again.</string>
     <string name="status_text_moved">Text moved</string>
-    <string name="err_move_text_failed">Failed to move text: %1$s</string>
+    <string name="err_move_text_failed">Could not move text. Please try again.</string>
     <string name="status_page_added">New page added</string>
-    <string name="err_add_page_failed">Failed to add page: %1$s</string>
+    <string name="err_add_page_failed">Could not add a page. Please try again.</string>
     <string name="status_paragraph_updated">Paragraph updated</string>
     <string name="status_element_deleted">Element deleted</string>
     <string name="status_paragraph_added">New paragraph added</string>
     <string name="status_table_cell_updated">Table cell updated</string>
-    <string name="err_word_edit">DOCX edit failed: %1$s</string>
+    <string name="err_word_edit">Could not change the document. Please try again.</string>
     <string name="status_cell_updated">Cell updated</string>
     <string name="status_row_added">Row added</string>
     <string name="status_row_deleted">Row deleted</string>
     <string name="status_col_added">Column added</string>
     <string name="status_col_deleted">Column deleted</string>
-    <string name="err_excel_edit">XLSX edit failed: %1$s</string>
+    <string name="err_excel_edit">Could not change the spreadsheet. Please try again.</string>
     <string name="status_undone">Undone</string>
-    <string name="err_undo_failed">Undo failed: %1$s</string>
+    <string name="err_undo_failed">Could not undo the last action.</string>
     <string name="status_operation_in_progress">An operation is in progress, please wait.</string>
     <string name="err_save_location">Could not open destination for saving.</string>
-    <string name="err_save_failed">Failed to save file: %1$s</string>
+    <string name="err_save_failed">Could not save the file. Try a different location.</string>
     <string name="status_file_saved">%1$s file saved successfully!</string>
     <string name="default_doc_name">Document</string>
     <string name="edited_filename_suffix">edited</string>
     <string name="action_undo">Undo</string>
+    <string name="dialog_pdf_password_title">Password Required</string>
+    <string name="dialog_pdf_password_message">This PDF is password protected. Enter the password to open it. Copies you save stay protected with the same password.</string>
+    <string name="dialog_pdf_password_label">Password</string>
+    <string name="dialog_pdf_password_wrong">Wrong password. Try again.</string>
+    <string name="action_unlock">Open</string>
+    <string name="cd_show_password">Show password</string>
+    <string name="cd_hide_password">Hide password</string>
+    <string name="status_cell_formatted">Cell format updated</string>
+    <string name="label_cell_format">Format</string>
 </resources>

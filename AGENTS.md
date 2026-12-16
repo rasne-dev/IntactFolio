@@ -30,8 +30,14 @@ IntactFolio is a 100% offline, ad-free, privacy-first Android document viewer an
   .\gradlew.bat testDebugUnitTest assembleDebug
   ```
 
+## Release
+- Distribution: **Google Play Store** (build signed `.aab`, keep local, write Play Store release notes) and **GitHub Releases** (upload signed `.apk` only; never `.aab`).
+- Use `release.bat` (supports `--dry-run`); it bumps `versionName` (decimal rollover) and `versionCode`.
+- Local folder is still named `IntactPDF`; remote is `rasne-dev/IntactFolio`.
+
 ## Conventions
 - `applicationId = "dev.rasne.intactfolio"` and `app_name` is `IntactFolio`.
 - User-facing strings and status messages are in Turkish.
 - Never add `INTERNET` permission or external network calls.
 - Close `ZipFile` handles before replacing files on disk.
+- Password-protected PDFs: the working copy in cache is decrypted; the password stays in memory only and saved/shared copies are re-encrypted with it (`PdfEngine.writeEncrypted`).

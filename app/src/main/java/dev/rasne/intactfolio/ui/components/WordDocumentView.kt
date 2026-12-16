@@ -1,6 +1,9 @@
 package dev.rasne.intactfolio.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +66,7 @@ import dev.rasne.intactfolio.R
 import dev.rasne.intactfolio.model.ViewerMode
 import dev.rasne.intactfolio.model.WordDocumentData
 import dev.rasne.intactfolio.model.WordElement
+import dev.rasne.intactfolio.model.WordImage
 import dev.rasne.intactfolio.model.WordPage
 import dev.rasne.intactfolio.model.WordPageSetup
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -177,6 +184,7 @@ fun WordDocumentView(
                     totalPages = pages.size,
                     paperWidth = paperWidth,
                     paperMinHeight = paperMinHeight,
+                    paperScale = scale,
                     padLeft = padLeft,
                     padRight = padRight,
                     padTop = padTop,
@@ -184,12 +192,12 @@ fun WordDocumentView(
                     isEditMode = viewerMode == ViewerMode.EDIT,
                     highlightedElementId = highlightedElementId,
                     onParagraphClick = { para ->
-                        if (viewerMode == ViewerMode.EDIT && !isEditing) {
+                        if (viewerMode == ViewerMode.EDIT && !isEditing && para.bodyIndex >= 0) {
                             editingParagraph = para
                         }
                     },
                     onTableCellClick = { tableBodyIndex, rowIdx, colIdx, text ->
-                        if (viewerMode == ViewerMode.EDIT && !isEditing) {
+                        if (viewerMode == ViewerMode.EDIT && !isEditing && tableBodyIndex >= 0) {
                             editingTableCell = EditingTableCellTarget(
                                 bodyIndex = tableBodyIndex,
                                 rowIndex = rowIdx,
@@ -333,15 +341,16 @@ fun WordDocumentView(
                     onClick = {
                         editingParagraph = null
                         if (hasChanges) {
+                            // Only send what changed so untouched run formatting is preserved.
                             onUpdateParagraph(
                                 para.bodyIndex,
                                 textInput,
-                                isBold,
-                                isItalic,
-                                isUnderline,
-                                alignment,
-                                headingLevel,
-                                colorRgbToHex(colorRgb)
+                                isBold.takeIf { it != para.isBold },
+                                isItalic.takeIf { it != para.isItalic },
+                                isUnderline.takeIf { it != para.isUnderline },
+                                alignment.takeIf { it != initialAlignment },
+                                headingLevel.takeIf { it != para.headingLevel.coerceIn(0, 3) },
+                                colorRgbToHex(colorRgb).takeIf { colorRgb != initialColorRgb }
                             )
                         }
                     }
@@ -426,6 +435,7 @@ private fun WordPageSheet(
     totalPages: Int,
     paperWidth: Dp,
     paperMinHeight: Dp,
+    paperScale: Float,
     padLeft: Dp,
     padRight: Dp,
     padTop: Dp,
@@ -435,6 +445,7 @@ private fun WordPageSheet(
     onParagraphClick: (WordElement.WordParagraph) -> Unit,
     onTableCellClick: (bodyIndex: Int, rowIndex: Int, colIndex: Int, text: String) -> Unit
 ) {
+    val contentWidth = (paperWidth - padLeft - padRight).coerceAtLeast(180.dp)
     Surface(
         color = PaperBackground,
         shape = RoundedCornerShape(3.dp),
@@ -471,6 +482,8 @@ private fun WordPageSheet(
                             is WordElement.WordParagraph -> {
                                 WordPageParagraphItem(
                                     paragraph = element,
+                                    contentWidth = contentWidth,
+                                    paperScale = paperScale,
                                     isEditMode = isEditMode,
                                     isHighlighted = element.id == highlightedElementId,
                                     onClick = { onParagraphClick(element) }
@@ -479,7 +492,8 @@ private fun WordPageSheet(
                             is WordElement.WordTable -> {
                                 WordPageTableItem(
                                     table = element,
-                                    availableWidth = (paperWidth - padLeft - padRight).coerceAtLeast(180.dp),
+                                    availableWidth = contentWidth,
+                                    paperScale = paperScale,
                                     isEditMode = isEditMode,
                                     isHighlighted = element.id == highlightedElementId,
                                     onCellClick = { rowIdx, colIdx, text ->
@@ -505,12 +519,16 @@ private fun WordPageSheet(
 @Composable
 private fun WordPageParagraphItem(
     paragraph: WordElement.WordParagraph,
+    contentWidth: Dp,
+    paperScale: Float,
     isEditMode: Boolean,
     isHighlighted: Boolean,
     onClick: () -> Unit
 ) {
     val isBlankLine = paragraph.text.isBlank()
-    if (isBlankLine && !isEditMode) {
+    val hasImages = paragraph.images.isNotEmpty()
+    val canEdit = isEditMode && paragraph.bodyIndex >= 0
+    if (isBlankLine && !hasImages && !canEdit) {
         Spacer(modifier = Modifier.height(6.dp))
         return
     }
@@ -527,6 +545,11 @@ private fun WordPageParagraphItem(
         "right", "end" -> TextAlign.End
         "both", "justify" -> TextAlign.Justify
         else -> TextAlign.Start
+    }
+    val imageAlign = when (paragraph.alignment?.lowercase()) {
+        "center" -> Alignment.CenterHorizontally
+        "right", "end" -> Alignment.End
+        else -> Alignment.Start
     }
 
     val textColor = when {
@@ -550,7 +573,7 @@ private fun WordPageParagraphItem(
                     isHighlighted -> Modifier
                         .border(1.5.dp, Color(0xFFFF8F00), RoundedCornerShape(4.dp))
                         .then(
-                            if (isEditMode) {
+                            if (canEdit) {
                                 Modifier
                                     .clickable(onClick = onClick)
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -558,7 +581,7 @@ private fun WordPageParagraphItem(
                                 Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             }
                         )
-                    isEditMode -> Modifier
+                    canEdit -> Modifier
                         .border(
                             width = 1.dp,
                             color = EditHighlightBorder.copy(alpha = 0.35f),
@@ -570,17 +593,33 @@ private fun WordPageParagraphItem(
                 }
             )
     ) {
-        Text(
-            text = if (isBlankLine) stringResource(R.string.word_blank_paragraph_edit) else paragraph.text,
-            fontSize = fontSize,
-            fontWeight = if (paragraph.isBold || paragraph.isHeading) FontWeight.Bold else FontWeight.Normal,
-            fontStyle = if (paragraph.isItalic) FontStyle.Italic else FontStyle.Normal,
-            textDecoration = if (paragraph.isUnderline) TextDecoration.Underline else TextDecoration.None,
-            lineHeight = (fontSize.value * 1.45f).sp,
-            textAlign = textAlign,
-            color = textColor,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = imageAlign,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!isBlankLine || (canEdit && !hasImages)) {
+                Text(
+                    text = if (isBlankLine) stringResource(R.string.word_blank_paragraph_edit) else paragraph.text,
+                    fontSize = fontSize,
+                    fontWeight = if (paragraph.isBold || paragraph.isHeading) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (paragraph.isItalic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (paragraph.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                    lineHeight = (fontSize.value * 1.45f).sp,
+                    textAlign = textAlign,
+                    color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            val maxImageWidth = if (canEdit) (contentWidth - 14.dp).coerceAtLeast(80.dp) else contentWidth
+            paragraph.images.forEach { image ->
+                WordEmbeddedImage(
+                    image = image,
+                    maxWidthDp = maxImageWidth,
+                    paperScale = paperScale
+                )
+            }
+        }
     }
 }
 
@@ -588,14 +627,16 @@ private fun WordPageParagraphItem(
 private fun WordPageTableItem(
     table: WordElement.WordTable,
     availableWidth: Dp,
+    paperScale: Float,
     isEditMode: Boolean,
     isHighlighted: Boolean,
     onCellClick: (rowIndex: Int, colIndex: Int, text: String) -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val canEdit = isEditMode && table.bodyIndex >= 0
     val outerBorderColor = when {
         isHighlighted -> Color(0xFFFF8F00)
-        isEditMode -> EditHighlightBorder.copy(alpha = 0.45f)
+        canEdit -> EditHighlightBorder.copy(alpha = 0.45f)
         else -> PaperTableBorder
     }
     val colCount = (table.rows.maxOfOrNull { it.cells.size } ?: 1).coerceAtLeast(1)
@@ -616,7 +657,7 @@ private fun WordPageTableItem(
                             .border(0.5.dp, PaperTableBorder)
                             .background(if (rowIdx == 0) PaperTableHeaderBg else PaperBackground)
                             .then(
-                                if (isEditMode) {
+                                if (canEdit) {
                                     Modifier.clickable { onCellClick(rowIdx, colIdx, cell.text) }
                                 } else {
                                     Modifier
@@ -624,15 +665,68 @@ private fun WordPageTableItem(
                             )
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = cell.text.ifEmpty { if (isEditMode) "…" else "" },
-                            fontSize = 12.sp,
-                            fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (cell.text.isEmpty()) PaperMutedInk else PaperInk
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (cell.text.isNotEmpty() || (canEdit && cell.images.isEmpty())) {
+                                Text(
+                                    text = cell.text.ifEmpty { if (canEdit) "…" else "" },
+                                    fontSize = 12.sp,
+                                    fontWeight = if (rowIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (cell.text.isEmpty()) PaperMutedInk else PaperInk
+                                )
+                            }
+                            cell.images.forEach { img ->
+                                WordEmbeddedImage(
+                                    image = img,
+                                    maxWidthDp = (cellWidth - 16.dp).coerceAtLeast(48.dp),
+                                    paperScale = paperScale
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WordEmbeddedImage(
+    image: WordImage,
+    maxWidthDp: Dp,
+    paperScale: Float
+) {
+    val bitmap = remember(image.id) { decodeWordImageBitmap(image.bytes, maxDimPx = 1600) }
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return
+
+    val aspectRatio = (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.15f, 8f)
+    val preferredW = image.widthPt?.takeIf { it > 4f }?.let { (it * paperScale).dp } ?: maxWidthDp
+    val displayW = preferredW.coerceIn(24.dp, maxWidthDp)
+
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .width(displayW)
+            .aspectRatio(aspectRatio)
+    )
+}
+
+private fun decodeWordImageBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
+    return try {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+        var sampleSize = 1
+        val maxSide = maxOf(rawW, rawH)
+        while (maxSide / sampleSize > maxDimPx) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    } catch (_: Throwable) {
+        null
     }
 }
